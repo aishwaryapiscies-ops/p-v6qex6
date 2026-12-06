@@ -464,7 +464,7 @@ const INFO_SEGS = [["hotels", "Hotels"], ["help", "Help"], ["phrases", "Phrases"
 function viewInfo(seg) {
   seg = INFO_SEGS.some(([k]) => k === seg) ? seg : "hotels";
   const L = (rows) => `<div class="list">${rows.join("")}</div>`;
-  let out = `<header class="lt"><div><h1>Info</h1></div></header>
+  let out = `<header class="lt"><div><h1>Info</h1></div><div class="lt-r">${versionChip()}</div></header>
     <nav class="seg" aria-label="Info sections">${INFO_SEGS.map(([k, n]) => `<a href="#/info/${k}" data-dir="none"${k === seg ? ' class="on" aria-current="page"' : ""}>${n}</a>`).join("")}</nav>`;
   if (seg === "hotels") {
   out += `<section class="sec">${L(D.hotels.map((h) => {
@@ -897,6 +897,7 @@ document.addEventListener("click", (e) => {
   const b = e.target.closest("[data-act]");
   if (!b) return;
   if (b.dataset.act === "import") pickPack();
+  if (b.dataset.act === "appupdate") applyUpdate(b);
   if (b.dataset.act === "speak") speak(b);
   if (b.dataset.act === "replacepack") confirmBox({
     title: "Replace ticket pack?", text: "The tickets on this phone will be removed. You can then import a new ticket pack.",
@@ -1079,6 +1080,40 @@ function tabGo(a) {
   bar.addEventListener("click", (e) => { if (Date.now() - eatClick < 500) { e.preventDefault(); e.stopPropagation(); } }, true);
 })();
 
+/* ---------- app version, top right of Info: everyone can see they're on the latest ----------
+   The installed version is the one stamped into this page. When online, the chip asks the site which
+   version is current (sw.js carries it) and says "Latest" or offers the update. */
+const APP_V = (document.querySelector('meta[name="app-version"]') || {}).content || "";
+const shortV = (v) => (v && !v.startsWith("__") ? v.slice(0, 5).toUpperCase() : "dev");
+let liveV = null;  // version on the site; null until known
+function versionChip() {
+  const v = shortV(APP_V);
+  if (liveV && liveV !== APP_V) return `<button type="button" class="vchip new" data-act="appupdate" aria-label="Version ${v}, update available">${ic("down")}<span>Update to ${shortV(liveV)}</span></button>`;
+  if (liveV) return `<span class="vchip ok" role="status" aria-label="Version ${v}, latest">${ic("check")}<span>Latest · ${v}</span></span>`;
+  return `<span class="vchip" role="status" aria-label="Version ${v}"><span>Version ${v}</span></span>`;
+}
+async function checkVersion() {
+  if (!navigator.onLine) return;
+  try {
+    const t = await fetch("sw.js?v=" + Date.now(), { cache: "no-store" }).then((r) => (r.ok ? r.text() : ""));
+    const m = t.match(/VERSION = "([^"]+)"/);
+    if (m) liveV = m[1];
+  } catch (_) { return; }
+  $$(".vchip").forEach((el) => { el.outerHTML = versionChip(); });
+}
+async function applyUpdate(b) {
+  b.disabled = true; b.lastChild.textContent = "Updating…";
+  try {
+    const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration();
+    if (reg) {
+      await reg.update();
+      const w = reg.installing || reg.waiting;  // wait (briefly) for the new copy to finish installing
+      if (w) await new Promise((ok) => { const t = setTimeout(ok, 8000); w.addEventListener("statechange", () => { if (w.state === "activated") { clearTimeout(t); ok(); } }); });
+    }
+  } catch (_) {}
+  location.reload();
+}
+
 /* ---------- "Update ready" pill: the new version is downloaded and waiting ---------- */
 function showUpdatePill() {
   if ($("#upd")) return;
@@ -1191,6 +1226,9 @@ async function boot() {
   render();
   setTimeout(preloadPhotos, 900);
   setTimeout(prebuild, 500);
+  checkVersion();
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkVersion(); });
+  addEventListener("online", checkVersion);
   if ("serviceWorker" in navigator) {
     // Every build stamps its version into the page. iOS checks for a new version on a cold start; we also
     // check whenever the app comes back to the front. When the newest installed version isn't the one on

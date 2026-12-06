@@ -7,6 +7,7 @@ const ICONS = {
   pass: '<path d="M4 7a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v2a2 2 0 0 0 0 4v4a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3v-4a2 2 0 0 0 0-4Z"/><path d="M9.5 4v16" stroke-dasharray="1.5 2.5"/>',
   cal: '<rect x="3.5" y="5" width="17" height="15.5" rx="3.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/><path d="M7.6 13.6h.01M12 13.6h.01M16.4 13.6h.01M7.6 17h.01M12 17h.01"/>',
   train: '<rect x="5" y="3" width="14" height="14" rx="3.5"/><path d="M5 10.5h14M9 20.5l-2 1.5M15 20.5l2 1.5M8.5 13.8h.01M15.5 13.8h.01"/><path d="M8 17l-1.5 2.5M16 17l1.5 2.5"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/>',
   search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/>',
   swap: '<path d="M4 9.5h13.5L14 6M20 14.5H6.5L10 18"/>',
   ticket: '<path d="M3 9V7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v2a3 3 0 0 0 0 6v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2a3 3 0 0 0 0-6Z"/><path d="M14 5v2.5M14 11v2M14 16.5V19"/>',
@@ -300,9 +301,10 @@ function tRow(x, today, used) {
     return `<${tag} class="row tkrow lg-${x.leg}${used ? " used" : ""}"${x.href ? ` href="${esc(x.href)}"` : ""} style="--inset:68px"><span class="qt">${ic("check")}</span>
       <span class="tx"><b>${esc(x.name)}</b><span>${esc((x.when || "").replace(/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{1,2}\s*(·\s*)?/, ""))} · booked, no ticket file</span></span></${tag}>`;
   }
-  const locked = !byTicket.get(x.id);
+  const tk = byTicket.get(x.id), locked = !tk;
+  const note = tk && freeHere(tk) ? ` · ${isYouth(who) ? `free for ${who}` : `no ticket for ${who}`}` : "";
   return `<a class="row tkrow lg-${x.leg}${used ? " used" : ""}${locked ? " locked" : ""}" href="#/ticket/${x.id}" style="--inset:68px">
-    <span class="qt">${ic(KIND_IC[x.kind] || "qr")}</span><span class="tx"><b>${esc(x.name)}</b><span>${esc(useLine(x, today))}</span></span>${ic("right", "ic chev")}</a>`;
+    <span class="qt">${ic(KIND_IC[x.kind] || "qr")}</span><span class="tx"><b>${esc(x.name)}</b><span>${esc(useLine(x, today) + note)}</span></span>${ic("right", "ic chev")}</a>`;
 }
 // bookings marked booked but with no ticket file (e.g. the flight home) still belong in the list
 const words = (x) => (x || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").split(/[^a-z0-9]+/).filter((w) => w.length > 3);
@@ -326,7 +328,7 @@ function viewTickets() {
   const used = all.filter((x) => x.until && x.until < t);
   const next = all.filter((x) => !now.includes(x) && !used.includes(x));
   const todo = D.bookings.filter((b) => !b.ok && (!b.date || b.date >= t)).sort((a, b) => (a.date || "9").localeCompare(b.date || "9"));
-  let out = `<header class="lt"><div><h1>Tickets</h1><p>${live ? `${now.length} for today` : `${all.length} booked${todo.length ? ` · ${todo.length} still to book` : ""}`}</p></div>${T ? `<button class="act" data-act="replacepack" aria-label="Replace ticket pack">${ic("swap")}</button>` : ""}</header>`;
+  let out = `<header class="lt"><div><h1>Tickets</h1><p>${live ? `${now.length} for today` : `${all.length} booked${todo.length ? ` · ${todo.length} still to book` : ""}`}</p></div>${T ? `<div class="lt-r">${people().length ? `<a class="whochip" href="#/who" data-dir="push" aria-label="Traveller: ${esc(who || "everyone")}">${ic("user")}${who ? esc(who) : "Everyone"}</a>` : ""}<button class="act" data-act="replacepack" aria-label="Replace ticket pack">${ic("swap")}</button></div>` : ""}</header>`;
   if (!T) out += importBlock(false);
   if (now.length) out += `<section class="sec"><div class="sec-h"><h2>Today</h2><span>${fmt(t)}</span></div><div class="list">${now.map((x) => tRow(x, t)).join("")}</div></section>`;
   if (todo.length) {
@@ -346,24 +348,53 @@ function viewTickets() {
   return out;
 }
 
+/* Pick a traveller from the Tickets list and each ticket opens on just their codes; Everyone shows
+   every code as before. Codes carry who they're for in the pack; a per-person ticket with no code
+   for the chosen traveller means they need none there (under-18s go in free). Kept on this phone. */
+let who = null;  // null = not chosen yet, "" = everyone
+try { who = localStorage.getItem("who"); } catch (_) {}
+let whoBack = "#/tickets";
+const people = () => (T && T.travellers) || [];
+const isYouth = (p) => ((T && T.youth) || []).includes(p);
+const perPerson = (tk) => tk.codes.some((c) => c.for);
+const mine = (tk) => !!who && people().includes(who) && perPerson(tk);
+const codesFor = (tk) => (mine(tk) ? tk.codes.filter((c) => c.for === who) : tk.codes);
+const freeHere = (tk) => mine(tk) && !tk.codes.some((c) => c.for === who);
+function viewWho() {
+  const back = `<div class="topbar"><a class="gbtn" href="${esc(whoBack)}" data-dir="pop" aria-label="Back">${ic("left")}</a></div>`;
+  if (!people().length) return `<div class="tv">${back}</div>${importBlock(false)}`;
+  const row = (v, name) => `<button type="button" class="row whorow" data-act="setwho" data-v="${esc(v)}" style="--inset:68px"${who !== null && who === v ? ' aria-current="true"' : ""}>
+    <span class="av">${v ? esc(name.slice(0, 1)) : ic("user")}</span><span class="tx"><b>${esc(name)}</b></span>${who !== null && who === v ? ic("check", "ic tick") : ""}</button>`;
+  return `<div class="tv">${back}</div><header class="lt" style="padding-top:4px"><div><h1>Select traveller</h1></div></header>
+    <section class="sec" style="margin-top:18px"><div class="list">${people().map((p) => row(p, p)).join("")}</div>
+    <div class="list" style="margin-top:14px">${row("", "Everyone")}</div></section>`;
+}
+
 function viewTicket(id) {
   const stub = stubs.get(id), tk = byTicket.get(id);
   const day = D.days.find((d) => d.tickets.includes(id));
   const leg = day ? day.leg : D.legs[0].key;
   const back = `<div class="topbar"><a class="gbtn" href="${day && location.hash.includes("from=day") ? "#/day/" + day.id : "#/tickets"}" data-dir="pop" aria-label="Back">${ic("left")}</a><span class="sp"></span>${day ? `<a class="btn" href="#/day/${day.id}" data-dir="push">${fmt(day.date)}</a>` : ""}</div>`;
   if (!tk) return `<div class="tv">${back}</div><header class="lt" style="padding-top:4px"><div><h1>${esc(stub ? stub.name : "Ticket")}</h1><p>${esc(stub ? stub.when : "")}</p></div></header>${importBlock(false)}`;
-  const n = tk.codes.length;
-  const codes = n ? `<div class="codes">${tk.codes.map((c, i) => `<figure class="code"><img src="${c.img}" alt="${esc(c.who ? c.who + " · " : "")}${esc(c.type)} code ${i + 1} of ${n}"><figcaption>${c.who ? `<b>${esc(c.who)}</b>` : ""}<span>${n > 1 ? `${i + 1} of ${n} · ` : ""}${esc(c.type)}</span></figcaption></figure>`).join("")}</div>
-    ${n > 1 ? `<div class="dots">${tk.codes.map((_, i) => `<i class="${i ? "" : "on"}"></i>`).join("")}</div>` : ""}` : "";
-  const pages = tk.pages.map((p, i) => `<img loading="lazy" src="${p}" alt="Page ${i + 1}">`).join("");
+  const n = tk.codes.length, shown = codesFor(tk), m = shown.length, free = freeHere(tk);
+  const codes = m ? `<div class="codes">${shown.map((c) => [c, tk.codes.indexOf(c)]).map(([c, i]) => `<figure class="code"><img src="${c.img}" alt="${esc(c.who ? c.who + " · " : "")}${esc(c.type)} code ${i + 1} of ${n}">${c.who ? `<figcaption><b>${esc(c.who)}</b></figcaption>` : ""}</figure>`).join("")}</div>
+    ${m > 1 ? `<div class="dots">${shown.map((_, i) => `<i class="${i ? "" : "on"}"></i>`).join("")}</div>` : ""}`
+    : free ? `<div class="codes"><div class="code freecard"><span class="fc-ic">${ic(isYouth(who) ? "check" : "info")}</span>
+      <b>${isYouth(who) ? `${esc(who)} goes in free` : `No ticket for ${esc(who)}`}</b></div></div>` : "";
+  // with a traveller picked, hide pages that hold someone else's code (info pages with no code stay)
+  const pg = tk.pages.map((p, i) => [p, i]).filter(([, i]) => {
+    if (!mine(tk)) return true;
+    const on = tk.codes.filter((c) => c.page === i + 1);
+    return !on.length || on.some((c) => c.for === who);
+  });
+  const pages = pg.map(([p, i]) => `<img loading="lazy" src="${p}" alt="Page ${i + 1}">`).join("");
   return `<div class="tv lg-${leg}">${back}<article class="tpass">
-    <div class="hd"><div><small>${esc(legName(leg))}</small><h1>${esc(tk.name)}</h1></div><button type="button" class="fullt" data-act="fullticket">Full ticket</button></div>
+    <div class="hd"><div><small>${esc(legName(leg))}</small><h1>${esc(tk.name)}</h1></div>${pg.length ? `<button type="button" class="fullt" data-act="fullticket">Full ticket</button>` : ""}</div>
     <div class="fields"><div class="full"><small>When</small><b>${esc(tk.when)}</b></div>
-      <div><small>Booking ref</small><b>${esc(tk.ref)}</b></div><div><small>Codes</small><b>${n || "See pages"}</b></div></div>
+      <div><small>Booking ref</small><b>${esc(tk.ref)}</b></div><div><small>Codes</small><b>${n ? (m !== n ? `${m} of ${n}` : n) : "See pages"}</b></div></div>
     ${codes}</article>
     <div class="btnrow" style="margin-top:14px"><button class="btn" data-act="copy" data-v="${esc(tk.ref)}">${ic("copy")}Copy ref</button></div>
-    <details class="pages"${n ? "" : " open"}><summary>Full ticket · ${tk.pages.length} page${tk.pages.length > 1 ? "s" : ""}${ic("right")}</summary>${pages}</details>
-    <p class="foot" style="margin:12px 4px 0">Original PDF: ${esc(tk.file)}</p></div>`;
+    ${pg.length ? `<details class="pages"${n ? "" : " open"}><summary>Full ticket · ${pg.length} page${pg.length > 1 ? "s" : ""}${ic("right")}</summary>${pages}</details>` : ""}</div>`;
 }
 
 const INFO_SEGS = [["hotels", "Hotels"], ["help", "Help"], ["phrases", "Phrases"]];
@@ -661,9 +692,9 @@ function route(hash = location.hash) {
   return { name, a, b };
 }
 const keyNow = () => (location.hash && location.hash !== "#" ? location.hash : "#/");
-function tabOf(r) { return { home: "days", day: "days", tickets: "tickets", ticket: "tickets", bookings: "tickets", cafes: "cafes", cafe: "cafes", info: "info", hotel: "info", say: "info", search: "" }[r.name] ?? "days"; }
+function tabOf(r) { return { home: "days", day: "days", tickets: "tickets", ticket: "tickets", who: "tickets", bookings: "tickets", cafes: "cafes", cafe: "cafes", info: "info", hotel: "info", say: "info", search: "" }[r.name] ?? "days"; }
 function viewFor(r) {
-  return r.name === "day" ? viewDay(r.a) : r.name === "ticket" ? viewTicket(r.a) : r.name === "tickets" ? viewTickets()
+  return r.name === "day" ? viewDay(r.a) : r.name === "ticket" ? viewTicket(r.a) : r.name === "who" ? viewWho() : r.name === "tickets" ? viewTickets()
     : r.name === "bookings" ? viewTickets() : r.name === "cafes" ? viewCafes() : r.name === "info" ? viewInfo(r.a)
     : r.name === "cafe" ? viewCafe(r.a, r.b) : r.name === "hotel" ? viewHotel(r.a)
     : r.name === "say" ? viewSay(r.a, r.b) : r.name === "search" ? viewSearch() : viewHome();
@@ -796,6 +827,7 @@ document.addEventListener("click", (e) => {
     const r = route(), to = a.getAttribute("href");
     navDir = a.dataset.dir || (to.startsWith("#/day/") && r.name !== "day" ? "push" : /^#\/(ticket|cafe|hotel)\//.test(to) ? "push"
       : (r.name === "day" || r.name === "ticket" || r.name === "say") && !to.startsWith("#/day/") && !to.startsWith("#/ticket/") ? (a.closest(".tabs") ? "tab" : "pop") : "tab");
+    if (to === "#/who" && r.name !== "who") whoBack = keyNow();
     if (to.startsWith("#/ticket/") && r.name === "day") { e.preventDefault(); location.hash = to + "?from=day"; }
     return;
   }
@@ -812,6 +844,10 @@ document.addEventListener("click", (e) => {
     if (inp) { inp.value = b.dataset.act === "q" ? b.dataset.v : ""; cur.el._draw(); if (b.dataset.act === "clearq") inp.focus(); }
   }
   if (b.dataset.act === "cancelsearch") { navDir = "pop"; go(searchBack || "#/"); }
+  if (b.dataset.act === "setwho") {
+    who = b.dataset.v; try { localStorage.setItem("who", who); } catch (_) {}
+    invalidate(); navDir = "pop"; go(whoBack || "#/tickets");
+  }
   if (b.dataset.act === "fullticket") {
     const d = b.closest(".tv")?.querySelector("details.pages");
     if (d) {
@@ -1045,6 +1081,7 @@ function pickPack() {
       await setTickets(pack);
       toast(`${pack.tickets.length} tickets saved on this phone`);
       invalidate(); render();
+      if (who === null && people().length) { whoBack = keyNow(); navDir = "push"; go("#/who"); }
     } catch (err) {
       toast("That file isn't this trip's ticket pack");
     }

@@ -293,6 +293,18 @@ button.row{width:100%;text-align:left}
 .tpass .fullt{flex:none;margin-top:17px;min-height:34px;padding:0 14px;border-radius:999px;border:0;font:inherit;font-size:14px;font-weight:700;
   color:inherit;background:color-mix(in srgb,currentColor 16%,transparent);cursor:pointer}
 .tpass .fullt:active{transform:scale(.96)}
+.code.freecard{min-height:200px;gap:14px;justify-content:center;text-align:center;padding:26px 22px}
+.code.freecard .fc-ic{display:grid;place-items:center;width:56px;height:56px;border-radius:50%;background:#e7f6ec;color:#1f8a4c}
+.code.freecard .fc-ic .ic{width:30px;height:30px}
+.code.freecard b{font-size:21px;font-weight:800;color:#111;letter-spacing:-.01em}
+.lt-r{flex:none;display:flex;align-items:center;gap:8px}
+.whochip{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 16px 0 12px;border-radius:999px;background:var(--fill);color:var(--tint);font-size:15px;font-weight:600}
+.whochip .ic{width:17px;height:17px}
+.whorow{width:100%;border:0;margin:0;background:none;font:inherit;color:inherit;text-align:left;cursor:pointer}
+.whorow .av{flex:none;display:grid;place-items:center;width:40px;height:40px;border-radius:50%;background:var(--tint);color:#fff;font:700 18px/1 var(--round,inherit)}
+.whorow .av .ic{width:21px;height:21px}
+.whorow .tick{width:20px;height:20px;color:var(--tint);flex:none}
+.whorow:active{background:var(--fill-2)}
 .dots{display:flex;justify-content:center;gap:7px;padding-top:10px}
 .dots i{width:7px;height:7px;border-radius:50%;background:currentColor;opacity:.35;transition:opacity .2s,transform .2s}
 .dots i.on{opacity:1;transform:scale(1.15)}

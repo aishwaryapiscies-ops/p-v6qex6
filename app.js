@@ -353,16 +353,14 @@ function viewTicket(id) {
   const back = `<div class="topbar"><a class="gbtn" href="${day && location.hash.includes("from=day") ? "#/day/" + day.id : "#/tickets"}" data-dir="pop" aria-label="Back">${ic("left")}</a><span class="sp"></span>${day ? `<a class="btn" href="#/day/${day.id}" data-dir="push">${fmt(day.date)}</a>` : ""}</div>`;
   if (!tk) return `<div class="tv">${back}</div><header class="lt" style="padding-top:4px"><div><h1>${esc(stub ? stub.name : "Ticket")}</h1><p>${esc(stub ? stub.when : "")}</p></div></header>${importBlock(false)}`;
   const n = tk.codes.length;
-  const codes = n ? `<div class="codes">${tk.codes.map((c, i) => `<figure class="code"><img src="${c.img}" alt="${esc(c.type)} code ${i + 1} of ${n}"><figcaption>${n > 1 ? `Code ${i + 1} of ${n} · ` : ""}${esc(c.type)}</figcaption></figure>`).join("")}</div>
+  const codes = n ? `<div class="codes">${tk.codes.map((c, i) => `<figure class="code"><img src="${c.img}" alt="${esc(c.who ? c.who + " · " : "")}${esc(c.type)} code ${i + 1} of ${n}"><figcaption>${c.who ? `<b>${esc(c.who)}</b>` : ""}<span>${n > 1 ? `${i + 1} of ${n} · ` : ""}${esc(c.type)}</span></figcaption></figure>`).join("")}</div>
     ${n > 1 ? `<div class="dots">${tk.codes.map((_, i) => `<i class="${i ? "" : "on"}"></i>`).join("")}</div>` : ""}` : "";
   const pages = tk.pages.map((p, i) => `<img loading="lazy" src="${p}" alt="Page ${i + 1}">`).join("");
   return `<div class="tv lg-${leg}">${back}<article class="tpass">
-    <div class="hd"><div><small>${esc(legName(leg))}</small><h1>${esc(tk.name)}</h1></div></div>
+    <div class="hd"><div><small>${esc(legName(leg))}</small><h1>${esc(tk.name)}</h1></div><button type="button" class="fullt" data-act="fullticket">Full ticket</button></div>
     <div class="fields"><div class="full"><small>When</small><b>${esc(tk.when)}</b></div>
-      <div><small>Booking ref</small><b>${esc(tk.ref)}</b></div><div><small>Codes</small><b>${n || "See pages"}</b></div>
-      ${tk.info ? `<div class="full"><small>Details</small><b style="font-weight:500">${esc(tk.info)}</b></div>` : ""}</div>
+      <div><small>Booking ref</small><b>${esc(tk.ref)}</b></div><div><small>Codes</small><b>${n || "See pages"}</b></div></div>
     ${codes}</article>
-    ${n ? `<p class="hintline">${ic("sun")}Turn brightness up before scanning${n > 1 ? " · swipe for each person" : ""}</p>` : ""}
     <div class="btnrow" style="margin-top:14px"><button class="btn" data-act="copy" data-v="${esc(tk.ref)}">${ic("copy")}Copy ref</button></div>
     <details class="pages"${n ? "" : " open"}><summary>Full ticket · ${tk.pages.length} page${tk.pages.length > 1 ? "s" : ""}${ic("right")}</summary>${pages}</details>
     <p class="foot" style="margin:12px 4px 0">Original PDF: ${esc(tk.file)}</p></div>`;
@@ -686,10 +684,25 @@ function prebuild() {
   };
   step();
 }
+// While a ticket's codes are on screen, stop the phone dimming or locking (Screen Wake Lock).
+// Web apps can't change screen brightness itself, so this is the closest they can get.
+let wake = null, wantAwake = false;
+async function keepAwake(on) {
+  wantAwake = on;
+  try {
+    if (on && !wake && "wakeLock" in navigator && document.visibilityState === "visible") {
+      wake = await navigator.wakeLock.request("screen");
+      wake.addEventListener("release", () => { wake = null; });
+    } else if (!on && wake) { const w = wake; wake = null; await w.release(); }
+  } catch (_) { wake = null; }
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && wantAwake) keepAwake(true); });
+addEventListener("pointerdown", () => { if (wantAwake && !wake) keepAwake(true); }, { capture: true, passive: true });
 // navigate, and still draw when the hash is already there (no hashchange would fire)
 function go(hash) { if (keyNow() === hash) render(); else location.hash = hash; }
 function render() {
   const r = route(), key = keyNow(), dir = navDir;
+  keepAwake(r.name === "ticket" && !!(byTicket.get(r.a) || {}).codes?.length);
   const apply = () => {
     if (cur) { cur.scroll = window.scrollY; cur.el.hidden = true; }
     let s = screens.get(key);
@@ -799,6 +812,17 @@ document.addEventListener("click", (e) => {
     if (inp) { inp.value = b.dataset.act === "q" ? b.dataset.v : ""; cur.el._draw(); if (b.dataset.act === "clearq") inp.focus(); }
   }
   if (b.dataset.act === "cancelsearch") { navDir = "pop"; go(searchBack || "#/"); }
+  if (b.dataset.act === "fullticket") {
+    const d = b.closest(".tv")?.querySelector("details.pages");
+    if (d) {
+      d.open = true;
+      // page images are lazy: load the first one before scrolling, so there is room to scroll to
+      const im = d.querySelector("img");
+      if (im) im.loading = "eager";
+      const to = () => requestAnimationFrame(() => d.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" }));
+      im && !im.complete ? im.decode().then(to, to) : to();
+    }
+  }
   if (b.dataset.act === "copy") navigator.clipboard?.writeText(b.dataset.v).then(() => toast("Booking ref copied"), () => toast(b.dataset.v));
 });
 window.addEventListener("hashchange", render);

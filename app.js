@@ -241,7 +241,7 @@ function viewDay(id) {
       const s = stubs.get(tid), full = byTicket.get(tid);
       const n = full ? full.codes.length : 0;
       const sub = full ? `${short(s ? s.when : "")}${n > 1 ? ` · ${n} codes` : ""}` : "Import the ticket pack to show it";
-      return `<a class="row tkrow lg-${d.leg}${full ? "" : " locked"}" href="#/ticket/${tid}" style="--inset:68px"><span class="qt">${ic("qr")}</span>
+      return `<a class="row tkrow lg-${d.leg}${full ? "" : " locked"}" href="#/ticket/${tid}" style="--inset:68px${brand(s)}"><span class="qt">${ic("qr")}</span>
         <span class="tx"><b>${esc(s ? s.name : tid)}</b><span>${esc(sub)}</span></span>${ic("right", "ic chev")}</a>`;
     }).join("")}</div></section>`;
   }
@@ -282,6 +282,8 @@ function importBlock(again) {
 /* Tickets: a plain list in the order you'll use them. During the trip, today's come first;
    anything whose last day has passed sinks to "Used" at the bottom. Details live on each ticket's page. */
 const KIND_IC = { hotel: "bed", car: "car", train: "train", entry: "qr" };
+// a ticket can carry its issuer's colours (bg/ink in data.bin), e.g. FC Bayern red, Booking.com blue
+function brand(s) { return s && s.bg ? `;--pass:${s.bg};--pass-ink:${s.ink || "#fff"}` : ""; }
 function ticketList() {
   return D.tickets.map((s) => ({ ...s, until: s.until || s.date, leg: (D.days.find((d) => d.tickets.includes(s.id)) || D.days.find((d) => d.date === s.date) || D.days[0]).leg }))
     .sort((a, b) => (a.date || "").localeCompare(b.date || "") || (mins(a.when) ?? 9999) - (mins(b.when) ?? 9999));
@@ -303,7 +305,7 @@ function tRow(x, today, used) {
   }
   const tk = byTicket.get(x.id), locked = !tk;
   const note = tk && freeHere(tk) ? ` · ${isYouth(who) ? `free for ${who}` : `no ticket for ${who}`}` : "";
-  return `<a class="row tkrow lg-${x.leg}${used ? " used" : ""}${locked ? " locked" : ""}" href="#/ticket/${x.id}" style="--inset:68px">
+  return `<a class="row tkrow lg-${x.leg}${used ? " used" : ""}${locked ? " locked" : ""}" href="#/ticket/${x.id}" style="--inset:68px${brand(x)}">
     <span class="qt">${ic(KIND_IC[x.kind] || "qr")}</span><span class="tx"><b>${esc(x.name)}</b><span>${esc(useLine(x, today) + note)}</span></span>${ic("right", "ic chev")}</a>`;
 }
 // bookings marked booked but with no ticket file (e.g. the flight home) still belong in the list
@@ -370,6 +372,51 @@ function viewWho() {
     <div class="list" style="margin-top:14px">${row("", "Everyone")}</div></section>`;
 }
 
+// with a traveller picked, leave out pages that hold someone else's code (info pages with no code stay)
+const fullLabel = (tk) => ((stubs.get(tk.id) || {}).kind === "entry" ? "Full ticket" : "Full booking");  // attractions are tickets, the rest bookings
+function ticketPages(tk) {
+  return tk.pages.map((p, i) => [p, i]).filter(([, i]) => {
+    if (!mine(tk)) return true;
+    const on = tk.codes.filter((c) => c.page === i + 1);
+    return !on.length || on.some((c) => c.for === who);
+  });
+}
+/* Full ticket: the original pages full screen, like opening the PDF. Tap a page to zoom in;
+   close with ✕, Escape or the phone's Back. */
+let viewer = null;
+function openPages(tk) {
+  if (viewer) return;
+  const pg = ticketPages(tk);
+  if (!pg.length) return;
+  const ov = document.createElement("div");
+  ov.className = "pdfv";
+  ov.setAttribute("role", "dialog"); ov.setAttribute("aria-modal", "true"); ov.setAttribute("aria-label", `${tk.name}, ${fullLabel(tk).toLowerCase()}`);
+  ov.innerHTML = `<div class="pdfv-bar"><b>${esc(tk.name)}</b><button type="button" class="pdfv-x" aria-label="Close">${ic("close")}</button></div>
+    <div class="pdfv-pages">${pg.map(([p, i]) => `<img src="${p}" alt="Page ${i + 1} of ${tk.pages.length}">`).join("")}</div>`;
+  const prevFocus = document.activeElement;
+  const close = (fromHistory) => {
+    if (!viewer) return;
+    viewer = null; removeEventListener("popstate", onPop); document.removeEventListener("keydown", onKey);
+    document.documentElement.classList.remove("pdfv-open");
+    ov.classList.remove("on"); setTimeout(() => ov.remove(), 220);
+    if (!fromHistory) history.back();
+    prevFocus?.focus?.();
+  };
+  const onPop = () => close(true);
+  const onKey = (e) => { if (e.key === "Escape") close(false); };
+  ov.addEventListener("click", (e) => {
+    if (e.target.closest(".pdfv-x")) return close(false);
+    const im = e.target.closest(".pdfv-pages img");
+    if (im) { ov.classList.toggle("zoom"); if (ov.classList.contains("zoom")) im.scrollIntoView({ block: "nearest", inline: "center" }); }
+  });
+  history.pushState({ pdfv: 1 }, "", location.href);  // same URL: Back closes the viewer, no hashchange
+  addEventListener("popstate", onPop); document.addEventListener("keydown", onKey);
+  document.body.append(ov); viewer = ov;
+  document.documentElement.classList.add("pdfv-open");
+  void ov.offsetWidth;  // apply the start state so the fade-in runs
+  ov.classList.add("on"); ov.querySelector(".pdfv-x").focus();
+}
+
 function viewTicket(id) {
   const stub = stubs.get(id), tk = byTicket.get(id);
   const day = D.days.find((d) => d.tickets.includes(id));
@@ -377,24 +424,19 @@ function viewTicket(id) {
   const back = `<div class="topbar"><a class="gbtn" href="${day && location.hash.includes("from=day") ? "#/day/" + day.id : "#/tickets"}" data-dir="pop" aria-label="Back">${ic("left")}</a><span class="sp"></span>${day ? `<a class="btn" href="#/day/${day.id}" data-dir="push">${fmt(day.date)}</a>` : ""}</div>`;
   if (!tk) return `<div class="tv">${back}</div><header class="lt" style="padding-top:4px"><div><h1>${esc(stub ? stub.name : "Ticket")}</h1><p>${esc(stub ? stub.when : "")}</p></div></header>${importBlock(false)}`;
   const n = tk.codes.length, shown = codesFor(tk), m = shown.length, free = freeHere(tk);
-  const codes = m ? `<div class="codes">${shown.map((c) => [c, tk.codes.indexOf(c)]).map(([c, i]) => `<figure class="code"><img src="${c.img}" alt="${esc(c.who ? c.who + " · " : "")}${esc(c.type)} code ${i + 1} of ${n}">${c.who ? `<figcaption><b>${esc(c.who)}</b></figcaption>` : ""}</figure>`).join("")}</div>
+  const codes = m ? `<div class="codes">${shown.map((c) => [c, tk.codes.indexOf(c)]).map(([c, i]) => (c.free
+    ? `<figure class="code freecard"><span class="fc-ic">${ic("check")}</span><b>${esc(c.who)} goes in free</b>${c.what ? `<figcaption><span>${esc(c.what)}</span></figcaption>` : ""}</figure>`
+    : `<figure class="code"><img src="${c.img}" alt="${esc(c.who ? c.who + " · " : "")}${esc(c.what ? c.what + " · " : "")}${esc(c.type)} code ${i + 1} of ${n}">${c.who ? `<figcaption><b>${esc(c.who)}</b>${c.what ? `<span>${esc(c.what)}</span>` : ""}</figcaption>` : ""}</figure>`)).join("")}</div>
     ${m > 1 ? `<div class="dots">${shown.map((_, i) => `<i class="${i ? "" : "on"}"></i>`).join("")}</div>` : ""}`
     : free ? `<div class="codes"><div class="code freecard"><span class="fc-ic">${ic(isYouth(who) ? "check" : "info")}</span>
       <b>${isYouth(who) ? `${esc(who)} goes in free` : `No ticket for ${esc(who)}`}</b></div></div>` : "";
-  // with a traveller picked, hide pages that hold someone else's code (info pages with no code stay)
-  const pg = tk.pages.map((p, i) => [p, i]).filter(([, i]) => {
-    if (!mine(tk)) return true;
-    const on = tk.codes.filter((c) => c.page === i + 1);
-    return !on.length || on.some((c) => c.for === who);
-  });
-  const pages = pg.map(([p, i]) => `<img loading="lazy" src="${p}" alt="Page ${i + 1}">`).join("");
-  return `<div class="tv lg-${leg}">${back}<article class="tpass">
-    <div class="hd"><div><small>${esc(legName(leg))}</small><h1>${esc(tk.name)}</h1></div>${pg.length ? `<button type="button" class="fullt" data-act="fullticket">Full ticket</button>` : ""}</div>
+  const pg = ticketPages(tk);
+  return `<div class="tv lg-${leg}"${stub && stub.bg ? ` style="${brand(stub).slice(1)}"` : ""}>${back}<article class="tpass">
+    <div class="hd"><div><small>${esc(legName(leg))}</small><h1>${esc(tk.name)}</h1></div>${pg.length ? `<button type="button" class="fullt" data-act="fullticket" data-t="${esc(tk.id)}">${fullLabel(tk)}</button>` : ""}</div>
     <div class="fields"><div class="full"><small>When</small><b>${esc(tk.when)}</b></div>
-      <div><small>Booking ref</small><b>${esc(tk.ref)}</b></div><div><small>Codes</small><b>${n ? (m !== n ? `${m} of ${n}` : n) : "See pages"}</b></div></div>
+      <div class="full"><small>Booking ref</small><b>${esc(tk.ref)}</b></div></div>
     ${codes}</article>
-    <div class="btnrow" style="margin-top:14px"><button class="btn" data-act="copy" data-v="${esc(tk.ref)}">${ic("copy")}Copy ref</button></div>
-    ${pg.length ? `<details class="pages"${n ? "" : " open"}><summary>Full ticket · ${pg.length} page${pg.length > 1 ? "s" : ""}${ic("right")}</summary>${pages}</details>` : ""}</div>`;
+    <div class="btnrow" style="margin-top:14px"><button class="btn" data-act="copy" data-v="${esc(tk.ref)}">${ic("copy")}Copy ref</button></div></div>`;
 }
 
 const INFO_SEGS = [["hotels", "Hotels"], ["help", "Help"], ["phrases", "Phrases"]];
@@ -848,17 +890,7 @@ document.addEventListener("click", (e) => {
     who = b.dataset.v; try { localStorage.setItem("who", who); } catch (_) {}
     invalidate(); navDir = "pop"; go(whoBack || "#/tickets");
   }
-  if (b.dataset.act === "fullticket") {
-    const d = b.closest(".tv")?.querySelector("details.pages");
-    if (d) {
-      d.open = true;
-      // page images are lazy: load the first one before scrolling, so there is room to scroll to
-      const im = d.querySelector("img");
-      if (im) im.loading = "eager";
-      const to = () => requestAnimationFrame(() => d.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" }));
-      im && !im.complete ? im.decode().then(to, to) : to();
-    }
-  }
+  if (b.dataset.act === "fullticket") { const tk = byTicket.get(b.dataset.t); if (tk) openPages(tk); }
   if (b.dataset.act === "copy") navigator.clipboard?.writeText(b.dataset.v).then(() => toast("Booking ref copied"), () => toast(b.dataset.v));
 });
 window.addEventListener("hashchange", render);

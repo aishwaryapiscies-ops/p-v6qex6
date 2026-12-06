@@ -34,6 +34,25 @@ const ICONS = {
   camera: '<path d="M4 8h3l2-2.5h6L17 8h3v11H4Z"/><circle cx="12" cy="13" r="3.5"/>',
   clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
   copy: '<rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
+  // what each ticket or booking is (data.bin gives the name): stadium, mine, castle…
+  football: '<circle cx="12" cy="12" r="9"/><path d="m12 8.3 3.5 2.5-1.3 4.1H9.8l-1.3-4.1Z"/><path d="M12 8.3V3M15.5 10.8l5-1.6M14.2 14.9l3.1 4.3M9.8 14.9l-3.1 4.3M8.5 10.8l-5-1.6"/>',
+  mine: '<path d="M3 9.5h18l-2 7H5Z"/><path d="M6 9.5c.3-2 1.6-3 3-2.7.6-1.6 2.5-2.3 4-1.3 1.5-.8 3.5 0 4 1.8 1.3.1 2 1 2 2.2"/><circle cx="8" cy="18.8" r="1.7"/><circle cx="16" cy="18.8" r="1.7"/><path d="M2 21.5h20"/>',
+  crystal: '<path d="M6.5 4h11L21 9l-9 11L3 9Z"/><path d="M3 9h18M9.5 4 8 9l4 11 4-11-1.5-5"/>',
+  castle: '<path d="M3 21h18M5 21v-9h3v9M16 21v-9h3v9M9.5 21V9h5v12"/><path d="m4.5 12 2-5 2 5M15.5 12l2-5 2 5M9 9l3-6 3 6"/><path d="M11 21v-2.5a1 1 0 0 1 2 0V21"/>',
+  sportscar: '<path d="M4.5 16.5H3v-3.2l3-1.3 3-3.5h5.5l3.5 3.5 3 .9v3.6h-1.5M8.5 16.5h7"/><circle cx="6.5" cy="16.5" r="2"/><circle cx="17.5" cy="16.5" r="2"/>',
+  boat: '<path d="M3 14h18l-2.5 4h-13Z"/><path d="M6 14v-3.5h9.5L18 14M9 10.5V8h5v2.5"/><path d="M2.5 21.5c1.5 0 1.5-1 3-1s1.5 1 3 1 1.5-1 3-1 1.5 1 3 1 1.5-1 3-1 1.5 1 3 1"/>',
+  abbey: '<path d="M2.5 20.5h19"/><path d="M4 20.5c2-3 4-4.5 6-5V11l2-1.5 2 1.5v4.5c2 .5 4 2 6 5"/><path d="M12 9.5V3M10.8 5h2.4"/>',
+  crown: '<path d="M4.5 17.5 3 7.5l5 4 4-6.5 4 6.5 5-4-1.5 10Z"/><path d="M4.5 21h15"/>',
+  pyramid: '<path d="M12 3.5 2.5 19.5h19Z"/><path d="M12 3.5 9 19.5M7.2 11.5h9.6M4.9 15.5h14.2"/>',
+  fireworks: '<path d="M12 3v3.5M12 17.5V21M3 12h3.5M17.5 12H21M5.6 5.6l2.5 2.5M15.9 15.9l2.5 2.5M5.6 18.4l2.5-2.5M15.9 8.1l2.5-2.5"/><circle cx="12" cy="12" r="1.5"/>',
+  swisspass: '<rect x="3" y="5.5" width="18" height="13" rx="3"/><path d="M8 9.5v5M5.5 12h5M13.5 10.2h4M13.5 13.8h4"/>',
+  chocolate: '<rect x="6" y="3" width="12" height="18" rx="2"/><path d="M6 9h12M6 15h12M12 3v18"/>',
+  road: '<path d="M8 3 4 21M16 3l4 18M12 4v2.5M12 10.5v3M12 17.5V20"/>',
+  parking: '<rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="M10 17V7h3.5a3 3 0 0 1 0 6H10"/>',
+  eiffel: '<path d="M12 2.5v3M10.5 5.5h3M10.5 5.5 9 11 5.5 21M13.5 5.5 15 11l3.5 10M8.5 11h7M5 21h4.5a2.5 2.5 0 0 1 5 0H19"/>',
+  arch: '<path d="M4 21V5h16v16h-5v-6a3 3 0 0 0-6 0v6Z"/><path d="M4 8.5h16"/>',
+  gondola: '<path d="M3 5.5 21 2.5M12 4v4"/><rect x="6" y="8" width="12" height="12" rx="3"/><path d="M6 13h12"/>',
+  mountain: '<path d="M2.5 20.5 9 9l3.5 6 2.5-4 6.5 9.5Z"/><path d="m7.3 12 1.7 1.5 1.5-1.5"/>',
 };
 const ic = (n, cls = "ic") => `<svg class="${cls}" aria-hidden="true"><use href="#i-${n}"/></svg>`;
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -241,7 +260,7 @@ function viewDay(id) {
       const s = stubs.get(tid), full = byTicket.get(tid);
       const n = full ? full.codes.length : 0;
       const sub = full ? `${short(s ? s.when : "")}${n > 1 ? ` · ${n} codes` : ""}` : "Import the ticket pack to show it";
-      return `<a class="row tkrow lg-${d.leg}${full ? "" : " locked"}" href="#/ticket/${tid}" style="--inset:68px${brand(s)}"><span class="qt">${ic("qr")}</span>
+      return `<a class="row tkrow lg-${d.leg}${full ? "" : " locked"}" href="#/ticket/${tid}" style="--inset:68px${brand(s)}"><span class="qt">${ic((s && (s.icon || KIND_IC[s.kind])) || "qr")}</span>
         <span class="tx"><b>${esc(s ? s.name : tid)}</b><span>${esc(sub)}</span></span>${ic("right", "ic chev")}</a>`;
     }).join("")}</div></section>`;
   }
@@ -300,13 +319,13 @@ function useLine(x, today) {
 function tRow(x, today, used) {
   if (x.kind === "booked") {
     const tag = x.href ? "a" : "div";
-    return `<${tag} class="row tkrow lg-${x.leg}${used ? " used" : ""}"${x.href ? ` href="${esc(x.href)}"` : ""} style="--inset:68px"><span class="qt">${ic("check")}</span>
+    return `<${tag} class="row tkrow lg-${x.leg}${used ? " used" : ""}"${x.href ? ` href="${esc(x.href)}"` : ""} style="--inset:68px"><span class="qt">${ic(x.icon || "check")}</span>
       <span class="tx"><b>${esc(x.name)}</b><span>${esc((x.when || "").replace(/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{1,2}\s*(·\s*)?/, ""))} · booked, no ticket file</span></span></${tag}>`;
   }
   const tk = byTicket.get(x.id), locked = !tk;
   const note = tk && freeHere(tk) ? ` · ${isYouth(who) ? `free for ${who}` : `no ticket for ${who}`}` : "";
   return `<a class="row tkrow lg-${x.leg}${used ? " used" : ""}${locked ? " locked" : ""}" href="#/ticket/${x.id}" style="--inset:68px${brand(x)}">
-    <span class="qt">${ic(KIND_IC[x.kind] || "qr")}</span><span class="tx"><b>${esc(x.name)}</b><span>${esc(useLine(x, today) + note)}</span></span>${ic("right", "ic chev")}</a>`;
+    <span class="qt">${ic(x.icon || KIND_IC[x.kind] || "qr")}</span><span class="tx"><b>${esc(x.name)}</b><span>${esc(useLine(x, today) + note)}</span></span>${ic("right", "ic chev")}</a>`;
 }
 // bookings marked booked but with no ticket file (e.g. the flight home) still belong in the list
 const words = (x) => (x || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").split(/[^a-z0-9]+/).filter((w) => w.length > 3);
@@ -314,13 +333,15 @@ function bookedOnly() {
   return D.bookings.filter((b) => b.ok && !b.ticket && !D.tickets.some((t) => {
     const tw = words(t.name);
     return (!b.date || !t.date || b.date === t.date || (t.until && b.date >= t.date && b.date <= t.until)) && words(b.what).some((w) => tw.includes(w));
-  })).map((b) => ({ id: null, name: shortWhat(b.what), when: b.when, date: b.date, until: b.date, kind: "booked", leg: b.leg, href: b.href }));
+  })).map((b) => ({ id: null, name: shortWhat(b.what), when: b.when, date: b.date, until: b.date, kind: "booked", icon: b.icon, leg: b.leg, href: b.href }));
 }
 const shortWhat = (w) => w.split(" · ")[0].replace(/\s*\([^)]*\)/g, "").trim();
+// the day is already the group heading: show the time, or else the note in brackets (e.g. the Half Fare price)
+const todoSub = (b) => b.when.replace(/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{1,2}( [A-Z][a-z]{2})?\s*(·\s*)?/, "") || ((b.what.match(/\(([^)]*)\)/) || [])[1]) || b.when;
 function todoRow(b) {
   const tag = b.href ? "a" : "div";
-  return `<${tag} class="row tkrow lg-${b.leg} todo-row"${b.href ? ` href="${esc(b.href)}"` : ""} style="--inset:68px"><span class="qt">${ic(b.href ? "ext" : "list")}</span>
-    <span class="tx"><b>${esc(shortWhat(b.what))}</b><span>${esc(b.when.replace(/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{1,2}\s*(·\s*)?/, "") || b.when)}</span></span><span class="badge">${esc(b.status)}</span></${tag}>`;
+  return `<${tag} class="row tkrow lg-${b.leg} todo-row"${b.href ? ` href="${esc(b.href)}"` : ""} style="--inset:68px"><span class="qt">${ic(b.icon || (b.href ? "ext" : "list"))}</span>
+    <span class="tx"><b>${esc(shortWhat(b.what))}</b><span>${esc(todoSub(b))}</span></span><span class="badge">${esc(b.status)}</span></${tag}>`;
 }
 function viewTickets() {
   const t = todayIso(), st = tripState(), all = ticketList().concat(bookedOnly().map((x) => ({ ...x, until: x.until || x.date })))
@@ -618,7 +639,7 @@ function buildIndex() {
     add({ type: "ticket", title: t.name, sub: `${t.date ? fmt(t.date) : ""}${t.until && t.until !== t.date ? " → " + fmt(t.until) : ""}`,
       kw: t.kind === "train" ? "train rail tgv ticket" : t.kind === "hotel" ? "hotel booking stay" : t.kind === "car" ? "car rental sixt" : "ticket entry",
       body: `${t.when} ${full ? full.ref + " " + full.info : ""}`,
-      href: `#/ticket/${t.id}`, date: t.date, leg: legOf(t.date), kind: t.kind });
+      href: `#/ticket/${t.id}`, date: t.date, leg: legOf(t.date), kind: t.kind, icon: t.icon });
   }
   for (const [hi, h] of D.hotels.entries()) add({ type: "hotel", title: h.name || `${h.city} hotel`, sub: `${h.city} · ${fmt(h.from).slice(4)} – ${fmt(h.to).slice(4)}`,
     kw: `hotel ${h.city}`, body: `stay sleep ${h.address || ""} ${h.phone || ""} ${h.note || ""}`, href: `#/hotel/${hi}`, date: h.from, leg: legOf(h.from) });
@@ -672,7 +693,7 @@ const GROUPS = [["day", "Days"], ["plan", "Plan"], ["ticket", "Tickets & booking
 const TYPE_IC = { day: "cal", plan: "pin", hotel: "bed", todo: "list", cafe: "cup", phrase: "chat", help: "phone" };
 function sRow(o, q) {
   const p = photo(o.photo);
-  const icon = o.type === "ticket" ? (KIND_IC[o.kind] || "qr") : o.type === "plan" && o.go ? "route" : TYPE_IC[o.type];
+  const icon = o.type === "ticket" ? (o.icon || KIND_IC[o.kind] || "qr") : o.type === "plan" && o.go ? "route" : TYPE_IC[o.type];
   const ext = /^https?:|^tel:/.test(o.href);
   return `<a class="row srow${o.leg ? " lg-" + o.leg : ""}" href="${esc(o.href)}"${o.focus ? ` data-focus="${o.focus}"` : ""}${ext ? "" : ' data-dir="push"'} style="--inset:68px">
     <span class="qt${p ? " ph" : ""}"${p ? bg(o.photo, "sm") : ""}>${p ? "" : ic(icon)}</span>

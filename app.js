@@ -32,6 +32,10 @@ const ICONS = {
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
   qr: '<path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4z"/><path d="M14 14h2.5v2.5H14zM17.5 17.5H20V20h-2.5zM14 19h1.5M19 14h1"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
+  bell: '<path d="M6 16.500V11a6 6 0 0 1 12 0v5.500l1.500 2h-15Z"/><path d="M10 21h4"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>', minus: '<path d="M5 12h14"/>',
+  frame: '<path d="M4 9V6a2 2 0 0 1 2-2h3M15 4h3a2 2 0 0 1 2 2v3M20 15v3a2 2 0 0 1-2 2h-3M9 20H6a2 2 0 0 1-2-2v-3"/>',
+  grow: '<path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/>',
   down: '<path d="M12 4v12M6.5 10.5 12 16l5.5-5.5M5 20h14"/>',
   plane: '<path d="M10.5 13.5 3 11l1.5-2 7 1 4-4.5c1-1 2.6-1.4 3.2-.8.6.6.2 2.2-.8 3.2L13.5 12l1 7-2 1.5-2.5-7.5-3 2.5.5 2.5-1.5 1-1.5-3-3-1.5 1-1.5 2.5.5Z"/>',
   cup: '<path d="M5 9h11v4.5A5.5 5.5 0 0 1 10.5 19h0A5.5 5.5 0 0 1 5 13.5Z"/><path d="M16 10h1.5a2.5 2.5 0 0 1 0 5H16M8.5 3.5V6M12 3.5V6"/>',
@@ -77,7 +81,10 @@ const WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const dObj = (iso) => { const [y, m, d] = iso.split("-").map(Number); return new Date(y, m - 1, d); };
 const fmt = (iso, long) => { const d = dObj(iso); return `${WD[d.getDay()]} ${d.getDate()} ${MON[d.getMonth()]}`; };
 const pad = (n) => (n < 10 ? "0" : "") + n;
-const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const TZF = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Berlin", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", hourCycle: "h23" });
+// the time where the trip is, whatever the phone's own clock says: someone following along from another country sees the same day
+function tripNow() { const p = Object.fromEntries(TZF.formatToParts(new Date()).map((x) => [x.type, +x.value])); return new Date(p.year, p.month - 1, p.day, p.hour, p.minute); }
+const todayIso = () => { const d = tripNow(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 
 let D = null;          // trip data
 let T = null;          // imported tickets: {built, tickets:[...]} or null
@@ -169,6 +176,7 @@ async function preloadPhotos() {  // small ones first, then cards, then headers
   const all = SIZES.flatMap((z) => Object.keys(D.photos).map((s) => { const i = D.photoInfo[s]; return i.files && (!i.pre || i.pre.includes(z)) && i.files[z]; }).filter(Boolean));
   const lanes = 3;
   await Promise.all(Array.from({ length: lanes }, async (_, k) => { for (let i = k; i < all.length; i += lanes) await getPhoto(all[i]); }));
+  preloadMaps();
 }
 const areaOf = (slug) => { const i = slug && D.photoInfo && D.photoInfo[slug]; return i && i.area ? i.what : null; };
 const legName = (k) => (D.legs.find((l) => l.key === k) || {}).name || "";
@@ -178,7 +186,7 @@ function tripState() {
 }
 const mins = (t) => { const m = /(\d{1,2}):(\d{2})/.exec(t || ""); return m ? +m[1] * 60 + +m[2] : null; };
 function nextItem(day) {
-  const now = new Date(), n = now.getHours() * 60 + now.getMinutes();
+  const now = tripNow(), n = now.getHours() * 60 + now.getMinutes();
   return day.items.find((i) => { const m = mins(i.t); return m != null && m + 20 >= n; }) || null;
 }
 function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove("on"), 2600); }
@@ -197,74 +205,274 @@ const lineChips = (o) => { const r = o.g.filter(isRide).filter((g, i, x) => !i |
 const changesOf = (o) => Math.max(0, o.g.filter(isRide).length - 1);
 const optPick = new Map();  // journey id → option on screen
 
-function tripMap(t, o) {
-  const W = 350, H = 236, segs = [], F = (n) => n.toFixed(1);
+/* ---------- maps ----------
+   Official national maps (roads, relief, rails, water). The trip's areas ship with the app as a few
+   bundles of tiles, so they work with no signal; anywhere else loads live when online. */
+const wx = (lon) => (lon + 180) / 360, wy = (lat) => { const r = (lat * Math.PI) / 180; return (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2; };
+const LIVE = {
+  fr: (z, x, y) => `https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2&STYLE=normal&FORMAT=image/png&TILEMATRIXSET=PM&TILEMATRIX=${z}&TILEROW=${y}&TILECOL=${x}`,
+  ch: (z, x, y) => `https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.pixelkarte-farbe/default/current/3857/${z}/${x}/${y}.jpeg`,
+  de: (z, x, y) => `https://sgx.geodatenzentrum.de/wmts_basemapde/tile/1.0.0/de_basemapde_web_raster_farbe/default/GLOBAL_WEBMERCATOR/${z}/${y}/${x}.png`,
+  at: (z, x, y) => `https://mapsneu.wien.gv.at/basemap/bmaphidpi/normal/google3857/${z}/${y}/${x}.jpeg`,
+};
+const within = (P, x, y) => { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) if (P[i][1] > y !== P[j][1] > y && x < ((P[j][0] - P[i][0]) * (y - P[i][1])) / (P[j][1] - P[i][1]) + P[i][0]) c = !c; return c; };
+function landAt(z, x, y) {  // whose map covers this tile
+  if (z < 8) return "fr";
+  const n = 2 ** z, lon = ((x + 0.5) / n) * 360 - 180, lat = (Math.atan(Math.sinh(Math.PI * (1 - (2 * (y + 0.5)) / n))) * 180) / Math.PI;
+  return ["ch", "at", "de"].find((k) => D.land[k].some((P) => within(P, lon, lat))) || "fr";
+}
+const BUN = new Map(), TILES = new Map();  // open bundles; ready tiles, oldest first
+function bundle(i) {
+  if (!BUN.has(i)) BUN.set(i, (async () => { const r = "caches" in window && await caches.match(D.mt.f[i]); return r ? r.blob() : null; })().catch(() => null).then((b) => { if (!b) BUN.delete(i); return b; }));
+  return BUN.get(i);
+}
+function tileUrl(z, x, y, saved) {
+  const k = `${z}/${x}/${y}`; let p = TILES.get(k);
+  if (p) { TILES.delete(k); TILES.set(k, p); return p; }
+  p = (async () => {
+    const o = D.mt.t[k], b = o && await bundle(o[0]);
+    if (b) return URL.createObjectURL(b.slice(o[1], o[1] + o[2], "image/webp"));
+    return null;
+  })();
+  p = p.then((u) => { if (u) return u; TILES.delete(k); return saved || !navigator.onLine ? null : LIVE[landAt(z, x, y)](z, x, y); });
+  TILES.set(k, p);
+  if (TILES.size > 420) { const [k0, p0] = TILES.entries().next().value; TILES.delete(k0); p0.then((u) => u && u.startsWith("blob:") && URL.revokeObjectURL(u)); }
+  return p;
+}
+async function preloadMaps() {  // after the photos, one bundle at a time; the offline copy keeps them
+  if (!("caches" in window) || !navigator.serviceWorker || !navigator.serviceWorker.controller) return;
+  for (const f of D.mt.f) { try { if (!(await caches.match(f))) await (await fetch(f)).arrayBuffer(); } catch (_) { return; } }
+}
+function unline(s) {  // packed track shape → [lat, lon] points
+  const o = []; let i = 0, a = 0, b = 0;
+  const n = () => { let r = 0, h = 0, c; do { c = s.charCodeAt(i++) - 63; r |= (c & 31) << h; h += 5; } while (c >= 32); return r & 1 ? ~(r >> 1) : r >> 1; };
+  while (i < s.length) { a += n(); b += n(); o.push([a / 1e5, b / 1e5]); }
+  return o;
+}
+function legLines(o) {  // each part of a journey as points on the ground
+  const L = [];
   o.g.forEach((g, i) => {
-    if (g.s) { segs.push({ g, i, p: g.s.map((s) => [s[2], s[3]]) }); return; }
+    if (g.s) { L.push({ g, i, p: g.w ? unline(g.w) : g.s.map((s) => [s[2], s[3]]) }); return; }
     const a = o.g[i - 1], b = o.g[i + 1], end = a && a.s && a.s[a.s.length - 1], st = b && b.s && b.s[0];
     const p = end && st ? [[end[2], end[3]], [st[2], st[3]]] : g.c && end ? [[end[2], end[3]], g.c] : g.c && st ? [g.c, [st[2], st[3]]] : null;
-    if (p) segs.push({ g, i, p });
+    if (p) L.push({ g, i, p });
   });
-  const all = segs.flatMap((s) => s.p), la = all.map((p) => p[0]), lo = all.map((p) => p[1]);
-  const a0 = Math.min(...la), a1 = Math.max(...la), o0 = Math.min(...lo), o1 = Math.max(...lo), kx = Math.cos(((a0 + a1) / 2) * Math.PI / 180);
-  const k = Math.min((W - 108) / Math.max((o1 - o0) * kx, 1e-4), (H - 72) / Math.max(a1 - a0, 1e-4), 24000);
-  const cx = (o0 + o1) / 2, cy = (a0 + a1) / 2;
-  const X = (p) => [W / 2 + (p[1] - cx) * kx * k, H / 2 - (p[0] - cy) * k];
-  const seen = (poly) => { let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; for (const p of poly) { const [x, y] = X(p); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); } return x1 > 0 && x0 < W && y1 > 0 && y0 < H; };
-  const poly = (P, close) => "M" + P.map((p) => X(p).map(F).join(" ")).join("L") + (close ? "Z" : "");
-  // a soft curve through the stops
-  const curve = (P) => {
-    const q = P.map(X); if (q.length < 3) return "M" + q.map((x) => x.map(F).join(" ")).join("L");
-    let s = `M${q[0].map(F).join(" ")}`;
-    for (let i = 0; i < q.length - 1; i++) {
-      const a = q[i - 1] || q[i], b = q[i], c = q[i + 1], d = q[i + 2] || c;
-      s += `C${F(b[0] + (c[0] - a[0]) / 7)} ${F(b[1] + (c[1] - a[1]) / 7)} ${F(c[0] - (d[0] - b[0]) / 7)} ${F(c[1] - (d[1] - b[1]) / 7)} ${F(c[0])} ${F(c[1])}`;
-    }
-    return s;
-  };
-  const G = D.geo || {}, wide = W / k > 1.5;
-  const land = wide ? (G.b || []).filter(seen).map((p) => `<path class="m-land" d="${poly(p, 1)}"/>`).join("") : "";
-  const water = (G.l || []).filter(seen).map((p) => `<path class="m-lake" d="${poly(p, 1)}"/>`).join("") + (wide ? "" : (G.r || []).filter(seen).map((p) => `<path class="m-river" d="${poly(p)}"/>`).join(""));
-  const boxes = [], hit = (b) => b[0] < 3 || b[1] < 3 || b[2] > W - 3 || b[3] > H - 3 || boxes.some((c) => b[0] < c[2] && b[2] > c[0] && b[1] < c[3] && b[3] > c[1]);
-  const lines = [], dots = [], ends = new Map();
-  segs.forEach(({ g, i, p }) => {
-    if (!isRide(g)) { lines.push(`<path class="m-walk" data-leg="${i}" d="${poly(p)}"/>`); return; }
-    lines.push(`<path class="m-case" d="${curve(p)}"/><path class="m-line" data-leg="${i}" pathLength="1" style="stroke:${g.c}" d="${curve(p)}"/>`);
-    const q = p.map(X), len = q.slice(1).reduce((n, b, j) => n + Math.hypot(b[0] - q[j][0], b[1] - q[j][1]), 0);
-    if (len / p.length > 7.5) p.slice(1, -1).forEach((q) => { const [x, y] = X(q); dots.push(`<circle class="m-stop" data-leg="${i}" cx="${F(x)}" cy="${F(y)}" r="2.1"/>`); });
-  });
-  const put = (name, q) => { const [x, y] = X(q); for (const e of ends.values()) if (Math.hypot(e.x - x, e.y - y) < 11) return; ends.set(name + x, { name, x, y }); };
-  const rides = o.g.filter((g) => g.s), A = segs[0].p[0], Z = segs[segs.length - 1].p.slice(-1)[0];
-  put(o.g[0].s ? rides[0].s[0][0] : t.f, A); { const e = rides[rides.length - 1].s, n = !o.g[o.g.length - 1].s; put(n && o.g[o.g.length - 1].c ? t.t : e[e.length - 1][0], Z); }
-  rides.forEach((g) => { put(g.s[0][0], [g.s[0][2], g.s[0][3]]); const e = g.s[g.s.length - 1]; put(e[0], [e[2], e[3]]); });
-  const E = [...ends.values()];
-  E.forEach((e) => boxes.push([e.x - 7, e.y - 7, e.x + 7, e.y + 7]));
-  const onLine = segs.flatMap(({ p }) => { const q = p.map(X), r = []; for (let j = 1; j < q.length; j++) { const n = Math.ceil(Math.hypot(q[j][0] - q[j - 1][0], q[j][1] - q[j - 1][1]) / 5); for (let m = 0; m <= n; m++) r.push([q[j - 1][0] + ((q[j][0] - q[j - 1][0]) * m) / n, q[j - 1][1] + ((q[j][1] - q[j - 1][1]) * m) / n]); } return r; });
-  const over = (b) => onLine.filter(([x, y]) => x > b[0] - 2 && x < b[2] + 2 && y > b[1] - 2 && y < b[3] + 2).length;
-  const labels = E.map((e, n) => {
-    const w = e.name.length * 6.3 + 6, h = 15;
-    const at = [[e.x + 10, e.y - h / 2, "start"], [e.x - 10 - w, e.y - h / 2, "end"], [e.x - w / 2, e.y - h - 9, "middle"], [e.x - w / 2, e.y + 9, "middle"], [e.x + 6, e.y - h - 6, "start"], [e.x - 6 - w, e.y - h - 6, "end"], [e.x + 6, e.y + 6, "start"], [e.x - 6 - w, e.y + 6, "end"]];
-    const f = at.filter(([x, y]) => !hit([x, y, x + w, y + h])).map((c) => [over([c[0], c[1], c[0] + w, c[1] + h]), c]).sort((a, b) => a[0] - b[0]).map((c) => c[1])[0]; if (!f && n > 1) return "";
-    const [x, y, an] = f || [Math.max(4, Math.min(W - 4 - w, e.x - w / 2)), Math.max(4, Math.min(H - 19, e.y + 9)), "middle"];
-    boxes.push([x, y, x + w, y + h]);
-    return `<text class="m-name${n < 2 ? " m-end" : ""}" text-anchor="${an}" x="${F(an === "start" ? x : an === "end" ? x + w : x + w / 2)}" y="${F(y + 11.5)}">${esc(e.name)}</text>`;
-  }).join("");
-  const tags = segs.filter((s) => isRide(s.g)).map(({ g, i, p }) => {
-    const q = p.map(X); let L = 0; const d = q.slice(1).map((b, j) => Math.hypot(b[0] - q[j][0], b[1] - q[j][1])); const T0 = d.reduce((a, b) => a + b, 0);
-    const w = Math.max(20, g.l.length * 6.6 + 10), h = 17;
-    if (T0 < 34) return "";
-    for (const f of [0.5, 0.36, 0.64, 0.25, 0.75]) {
-      L = 0; let x = 0, y = 0;
-      for (let j = 0; j < d.length; j++) { if (L + d[j] >= T0 * f) { const r = d[j] ? (T0 * f - L) / d[j] : 0; x = q[j][0] + (q[j + 1][0] - q[j][0]) * r; y = q[j][1] + (q[j + 1][1] - q[j][1]) * r; break; } L += d[j]; }
-      const b = [x - w / 2, y - h / 2, x + w / 2, y + h / 2]; if (hit(b)) continue;
-      boxes.push(b);
-      return `<g data-leg="${i}"><rect class="m-tag" x="${F(b[0])}" y="${F(b[1])}" width="${F(w)}" height="${h}" rx="${h / 2}" style="fill:${g.c}"/><text class="m-tagt" x="${F(x)}" y="${F(y + 4)}" text-anchor="middle" style="fill:${g.i}">${esc(g.l)}</text></g>`;
-    }
-    return "";
-  }).join("");
-  return `<svg class="jsvg${wide ? " wide" : ""}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Route map, ${esc(t.f)} to ${esc(t.t)}">${land}${water}${lines.join("")}${dots.join("")}
-    ${E.map((e, n) => `<circle class="m-hub${n < 2 ? " m-term" : ""}" cx="${F(e.x)}" cy="${F(e.y)}" r="${n < 2 ? 5.5 : 4.2}"/>`).join("")}${tags}${labels}</svg>`;
+  return L;
 }
+const CATC = { cafe: "#B4632A", food: "#D9432F", sight: "#2F6FDB", shop: "#8A4FD0" };
+const catIcon = (k) => (D.placeCats.find((c) => c.key === k) || {}).icon || "pin";
+const maps = new Set();
+let here = null, watchId = null;  // live position, shared by every map, only while one asks for it
+function watchHere(m) {
+  if (!navigator.geolocation) return toast("Location isn't available");
+  m.follow = true; if (here) m.flyTo(here, Math.max(m.z, 15));
+  if (watchId != null) return;
+  watchId = navigator.geolocation.watchPosition((p) => {
+    here = [p.coords.latitude, p.coords.longitude, p.coords.accuracy];
+    maps.forEach((x) => { if (!x.box.isConnected) maps.delete(x); else if (x.follow) { x.follow = false; x.flyTo(here, Math.max(x.z, 15)); } else x.draw(); });
+  }, (e) => { navigator.geolocation.clearWatch(watchId); watchId = null; m.follow = false; toast(e.code === 1 ? "Location is off for this app" : "Location not found yet"); }, { enableHighAccuracy: true, maximumAge: 10000, timeout: 30000 });
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden" && watchId != null) { navigator.geolocation.clearWatch(watchId); watchId = null; } });
+
+class TripMap {
+  constructor(box, { fit, trips = [], pins = [], onPick, full }) {
+    Object.assign(this, { box, fitPts: fit, pins, onPick, full, ptr: new Map(), z: 0, cx: 0, cy: 0, W: 0, H: 0, els: new Map(), sel: null });
+    box.innerHTML = `<div class="mt" aria-hidden="true"></div><svg class="mo jsvg" role="img" aria-label="Map"><g class="m-l"></g><g class="m-s"></g><g class="m-p"></g><g class="m-n"></g></svg>
+      <div class="mc"><button type="button" data-m="in" aria-label="Zoom in">${ic("plus")}</button><button type="button" data-m="out" aria-label="Zoom out">${ic("minus")}</button></div>
+      <div class="mc mc-2"><button type="button" data-m="here" aria-label="My location">${ic("nav")}</button><button type="button" data-m="fit" aria-label="Show all">${ic("frame")}</button></div><span class="mcr">© IGN · swisstopo · basemap.de · basemap.at</span>`;
+    this.tl = box.querySelector(".mt"); this.svg = box.querySelector("svg"); this.g = Object.fromEntries(["l", "s", "p", "n"].map((k) => [k, box.querySelector(".m-" + k)]));
+    this.setTrips(trips);
+    box.addEventListener("click", (e) => { const b = e.target.closest("[data-m]"); if (!b) return; const a = b.dataset.m; if (a === "in" || a === "out") this.zoomBy(a === "in" ? 1 : -1); else if (a === "fit") this.fit(true); else watchHere(this); });
+    box.addEventListener("pointerdown", (e) => this.down(e)); box.addEventListener("pointermove", (e) => this.move(e));
+    ["pointerup", "pointercancel"].forEach((n) => box.addEventListener(n, (e) => this.up(e)));
+    box.addEventListener("wheel", (e) => { e.preventDefault(); this.stop(); const r = box.getBoundingClientRect(); this.zoomAt(this.z - Math.max(-60, Math.min(60, e.deltaY)) / (e.ctrlKey ? 60 : 160), e.clientX - r.left, e.clientY - r.top); this.draw(); }, { passive: false });
+    new ResizeObserver(() => { const w = box.clientWidth, h = box.clientHeight; if (!w || (w === this.W && h === this.H)) return; const first = !this.W; this.W = w; this.H = h; if (first) this.fit(); else this.draw(); }).observe(box);
+    maps.add(this);
+  }
+  setTrips(trips) {
+    this.lines = trips.flatMap(({ o }, t) => legLines(o).map((s) => ({ ...s, t, w: s.p.map(([a, b]) => [wx(b), wy(a)]) })));
+    this.g.l.innerHTML = this.lines.map(({ g, i }) => (isRide(g) ? `<path class="m-case"/><path class="m-line" data-leg="${i}" style="stroke:${g.c}"/>` : `<path class="m-walk" data-leg="${i}"/>`)).join("");
+    let k = 0; const P = [...this.g.l.children]; this.lines.forEach((l) => { l.el = isRide(l.g) ? [P[k++], P[k++]] : [P[k++]]; });
+    this.stops = []; const hub = new Map();
+    trips.forEach(({ o, f, t }) => {
+      const R = o.g.map((g, i) => ({ g, i })).filter((x) => x.g.s && x.g.s.length);
+      R.forEach(({ g, i }, n) => { if (isRide(g)) g.s.forEach((s, j) => { const end = j === 0 || j === g.s.length - 1, term = (n === 0 && j === 0) || (n === R.length - 1 && j === g.s.length - 1), key = s[0]; if (end) { if (!hub.has(key) || term) hub.set(key, { n: s[0], x: wx(s[3]), y: wy(s[2]), r: term ? 2 : 1 }); } else this.stops.push({ n: s[0], x: wx(s[3]), y: wy(s[2]), r: 0, i }); }); });
+    });
+    this.stops = [...[...hub.values()].sort((a, b) => b.r - a.r), ...this.stops.filter((s) => !hub.has(s.n))];
+  }
+  leg(i) {  // one part of the journey picked: light it and zoom to it
+    this.svg.dataset.pick = i ?? ""; const l = this.lines.filter((x) => x.i === i).flatMap((x) => x.p), all = this.fitPts;
+    if (l.length) this.fitPts = l; this.fit(true); this.fitPts = all;
+  }
+  px(x, y) { const s = 256 * 2 ** this.z; return [(x - this.cx) * s + this.W / 2, (y - this.cy) * s + this.H / 2]; }
+  fit(anim) {
+    const P = this.fitPts.length ? this.fitPts : [[47.2, 8.2]], X = P.map((p) => wx(p[1])), Y = P.map((p) => wy(p[0]));
+    const x0 = Math.min(...X), x1 = Math.max(...X), y0 = Math.min(...Y), y1 = Math.max(...Y), top = this.full ? 150 : 34, bot = this.full ? 120 : 34;
+    const z = Math.max(5, Math.min(15.4, Math.log2(Math.min((this.W - 90) / Math.max(x1 - x0, 1e-9), (this.H - top - bot) / Math.max(y1 - y0, 1e-9)) / 256)));
+    const to = [(x0 + x1) / 2, (y0 + y1) / 2 + (bot - top) / 2 / (256 * 2 ** z), z];
+    if (anim) this.anim(...to); else { [this.cx, this.cy, this.z] = to; this.draw(); }
+  }
+  flyTo([lat, lon], z) { this.anim(wx(lon), wy(lat), z); }
+  anim(cx, cy, z) {
+    this.stop(); const a = [this.cx, this.cy, this.z], t0 = performance.now(), T = reduce ? 1 : 380;
+    const step = (t) => { const k = Math.min(1, Math.max(0, t - t0) / T), e = 1 - (1 - k) ** 3, zz = a[2] + (z - a[2]) * e;
+      const f = Math.abs(z - a[2]) < 0.01 ? e : (2 ** (-a[2]) - 2 ** -zz) / (2 ** (-a[2]) - 2 ** -z);  // keeps the target point still while zooming
+      this.cx = a[0] + (cx - a[0]) * f; this.cy = a[1] + (cy - a[1]) * f; this.z = zz; this.paint(); this.raf = k < 1 ? requestAnimationFrame(step) : 0; };
+    this.raf = requestAnimationFrame(step);
+  }
+  stop() { if (this.raf) cancelAnimationFrame(this.raf); this.raf = 0; }
+  zoomAt(z, x, y) {
+    z = Math.max(5, Math.min(17.6, z)); const s0 = 256 * 2 ** this.z, s1 = 256 * 2 ** z, dx = x - this.W / 2, dy = y - this.H / 2;
+    this.cx += dx / s0 - dx / s1; this.cy += dy / s0 - dy / s1; this.z = z;
+  }
+  zoomBy(d, x = this.W / 2, y = this.H / 2) { const z = Math.max(5, Math.min(17.6, this.z + d)), s0 = 256 * 2 ** this.z, s1 = 256 * 2 ** z, dx = x - this.W / 2, dy = y - this.H / 2; this.anim(this.cx + dx / s0 - dx / s1, this.cy + dy / s0 - dy / s1, z); }
+  at(e) { const r = this.box.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
+  down(e) {
+    if (e.target.closest("button,a")) return;
+    this.stop(); try { this.box.setPointerCapture(e.pointerId); } catch (_) {}
+    if (!this.ptr.size) { this.moved = 0; this.multi = false; this.v = [0, 0]; } else this.multi = true;
+    this.ptr.set(e.pointerId, this.at(e)); this.tm = e.timeStamp;
+  }
+  move(e) {
+    const o = this.ptr.get(e.pointerId); if (!o) return;
+    const n = this.at(e), s = 256 * 2 ** this.z;
+    if (this.ptr.size === 1) {
+      const dx = n[0] - o[0], dy = n[1] - o[1], dt = Math.max(1, e.timeStamp - this.tm); this.moved += Math.hypot(dx, dy);
+      this.cx -= dx / s; this.cy -= dy / s; this.v = [0.7 * (dx / dt) + 0.3 * this.v[0], 0.7 * (dy / dt) + 0.3 * this.v[1]]; this.tm = e.timeStamp;
+    } else {
+      const q = [...this.ptr].find(([id]) => id !== e.pointerId)[1], d0 = Math.hypot(o[0] - q[0], o[1] - q[1]), d1 = Math.hypot(n[0] - q[0], n[1] - q[1]);
+      this.cx -= (n[0] - o[0]) / 2 / s; this.cy -= (n[1] - o[1]) / 2 / s; this.moved += 9;
+      if (d0 > 8 && d1 > 8) this.zoomAt(this.z + Math.log2(d1 / d0), (n[0] + q[0]) / 2, (n[1] + q[1]) / 2);
+    }
+    this.ptr.set(e.pointerId, n); this.draw();
+  }
+  up(e) {
+    const p = this.ptr.get(e.pointerId); if (!p) return;
+    this.ptr.delete(e.pointerId); if (this.ptr.size) { this.v = [0, 0]; return; }
+    if (e.type === "pointercancel") return;
+    if (!this.multi && this.moved < 9) {
+      const t = e.timeStamp, dbl = this.lt && t - this.lt.t < 320 && Math.hypot(this.lt.p[0] - p[0], this.lt.p[1] - p[1]) < 34;
+      this.lt = dbl ? null : { t, p };
+      if (dbl) this.zoomBy(1, p[0], p[1]); else this.tap(p);
+      return;
+    }
+    let [vx, vy] = e.timeStamp - this.tm > 60 || this.multi ? [0, 0] : this.v, l = performance.now();
+    if (Math.hypot(vx, vy) < 0.15 || reduce) return;
+    const glide = (t) => { const dt = Math.min(40, Math.max(0, t - l)), s = 256 * 2 ** this.z; l = t; this.cx -= (vx * dt) / s; this.cy -= (vy * dt) / s; const f = Math.exp(-dt / 210); vx *= f; vy *= f; this.paint(); this.raf = Math.hypot(vx, vy) > 0.02 ? requestAnimationFrame(glide) : 0; };
+    this.raf = requestAnimationFrame(glide);
+  }
+  tap(p) {
+    let b = null, d = 26;
+    this.pins.forEach((q, i) => { const [x, y] = this.px(q.x, q.y), k = Math.hypot(x - p[0], y - p[1]) - (i === this.sel ? 4 : 0); if (k < d) { d = k; b = i; } });
+    this.sel = b; this.draw(); if (this.onPick) this.onPick(b == null ? null : this.pins[b]);
+  }
+  draw() { if (!this.q) this.q = requestAnimationFrame(() => { this.q = 0; this.paint(); }); }
+  paint() {
+    if (!this.W) return;
+    this.cx = Math.min(1, Math.max(0, this.cx)); this.cy = Math.min(1, Math.max(0, this.cy));
+    this.tiles(); this.overlay();
+  }
+  tiles() {
+    const want = new Map(), Z = Math.max(5, Math.min(17, Math.ceil(this.z - (this.z < 9.5 ? 0.75 : 0.3)))), hw = this.W / 2 / 256 / 2 ** this.z, hh = this.H / 2 / 256 / 2 ** this.z;
+    for (const [z, saved] of [[Z - 5, 1], [Z - 3, 1], [Z - 1, 1], [Z, 0]]) {  // saved wider tiles sit underneath, so a gap is never blank
+      if (z < 5) continue;
+      const n = 2 ** z, m = z === Z && !this.raf ? 0.35 : 0;
+      for (let x = Math.floor((this.cx - hw) * n - m); x <= (this.cx + hw) * n + m; x++) for (let y = Math.floor((this.cy - hh) * n - m); y <= (this.cy + hh) * n + m; y++)
+        if (x >= 0 && y >= 0 && x < n && y < n && (!saved || D.mt.t[`${z}/${x}/${y}`])) want.set(`${z}/${x}/${y}`, [z, x, y, saved]);
+    }
+    for (const [k, im] of this.els) if (!want.has(k)) { im.remove(); this.els.delete(k); }
+    for (const [k, [z, x, y, saved]] of want) {
+      let im = this.els.get(k);
+      if (!im) {
+        im = document.createElement("img"); im.alt = ""; im.draggable = false; im.decoding = "async"; im.style.zIndex = z; im.onload = () => im.classList.add("on"); im.onerror = () => { im.removeAttribute("src"); };
+        this.els.set(k, im); this.tl.append(im); tileUrl(z, x, y, saved).then((u) => { if (u && im.isConnected) im.src = u; });
+      }
+      const n = 2 ** z, [px, py] = this.px(x / n, y / n), s = 256 * 2 ** (this.z - z);
+      im.style.transform = `translate3d(${px.toFixed(2)}px,${py.toFixed(2)}px,0) scale(${((s + 0.5) / 256).toFixed(5)})`;
+    }
+  }
+  overlay() {
+    const F = (n) => n.toFixed(1), W = this.W, H = this.H, boxes = this.full ? [[W - 62, H - 250, W, H], [0, 0, W, 70]] : [[W - 58, 0, W, 104], [W - 58, H - 118, W, H], [0, 0, 58, 58]], free = (b) => b[0] > 2 && b[2] < W - 2 && b[1] > 2 && b[3] < H - 2 && !boxes.some((c) => b[0] < c[2] && b[2] > c[0] && b[1] < c[3] && b[3] > c[1]);
+    for (const l of this.lines) {
+      let d = "", lx = 1e9, ly = 1e9; const n = l.w.length;
+      l.w.forEach(([a, b], i) => { const [x, y] = this.px(a, b); if (i && i < n - 1 && Math.abs(x - lx) + Math.abs(y - ly) < 2) return; d += (i ? "L" : "M") + F(x) + " " + F(y); lx = x; ly = y; });
+      l.el.forEach((e) => e.setAttribute("d", d));
+    }
+    const S = this.stops.map((s) => { const [x, y] = this.px(s.x, s.y); return { ...s, x, y, on: x > -20 && y > -20 && x < W + 20 && y < H + 20 }; });
+    const near = (s, k) => S.some((o, j) => j < k && o.on && Math.hypot(o.x - s.x, o.y - s.y) < (s.r ? 9 : 7));
+    let dots = "", names = "", pins = ""; const shown = S.filter((s, k) => s.on && !near(s, k));
+    shown.slice().reverse().forEach((s) => { dots += s.r ? `<circle class="m-hub${s.r === 2 ? " m-term" : ""}" cx="${F(s.x)}" cy="${F(s.y)}" r="${s.r === 2 ? 6 : 4.6}"/>` : `<circle class="m-stop${String(s.i) === this.svg.dataset.pick ? " sel" : ""}" data-leg="${s.i}" cx="${F(s.x)}" cy="${F(s.y)}" r="3"/>`; });
+    shown.forEach((s) => { if (s.r) boxes.push([s.x - 7, s.y - 7, s.x + 7, s.y + 7]); });
+    const name = (t, x, y, r, big) => {
+      const w = t.length * (big ? 6.9 : 6) + 6, h = 16;
+      for (const [a, b, an] of [[x + r, y - 8, "start"], [x - r - w, y - 8, "end"], [x - w / 2, y - r - h, "middle"], [x - w / 2, y + r, "middle"]]) {
+        const q = [a, b, a + w, b + h]; if (!free(q)) continue; boxes.push(q);
+        names += `<text class="m-name${big ? " m-end" : ""}" text-anchor="${an}" x="${F(an === "start" ? a : an === "end" ? a + w : a + w / 2)}" y="${F(b + 12)}">${esc(t)}</text>`; return;
+      }
+    };
+    const P = this.pins.map((p, i) => { const [x, y] = this.px(p.x, p.y); return { p, i, x, y }; }).filter((q) => q.x > -30 && q.y > -30 && q.x < W + 30 && q.y < H + 40);
+    const big = this.full ? this.z >= 13.4 || this.pins.length < 40 : true;
+    P.sort((a, b) => (a.i === this.sel) - (b.i === this.sel) || (b.p.dim || 0) - (a.p.dim || 0) || a.y - b.y).forEach(({ p, i, x, y }) => {
+      const on = i === this.sel || p.main, R = p.dim ? 5 : on ? 16 : big ? 12 : 6;
+      pins += `<g class="m-pin${on ? " on" : ""}" transform="translate(${F(x)} ${F(y)})"><circle r="${R}" style="fill:${p.c}"/>${R < 10 ? "" : p.no ? `<text class="m-no" y="4.5" text-anchor="middle">${p.no}</text>` : `<use href="#i-${p.icon}" x="${-R * 0.58}" y="${-R * 0.58}" width="${R * 1.16}" height="${R * 1.16}"/>`}</g>`;
+      if (R >= 10) boxes.push([x - R, y - R, x + R, y + R]);
+    });
+    shown.forEach((s) => { if (s.r) name(s.n, s.x, s.y, 10, s.r === 2); });
+    P.slice().reverse().forEach(({ p, i, x, y }) => { if (!p.dim && (i === this.sel || p.main || this.z >= 14.2 || this.pins.length < 14)) name(p.n, x, y, i === this.sel || p.main ? 19 : 15, i === this.sel || p.main); });
+    if (shown.length < 26 || this.z > 13) shown.forEach((s) => { if (!s.r) name(s.n, s.x, s.y, 7); });
+    if (here) { const [x, y] = this.px(wx(here[1]), wy(here[0])), r = Math.min(400, (here[2] / (40075017 * Math.cos((here[0] * Math.PI) / 180))) * 256 * 2 ** this.z); pins += `<circle class="m-acc" cx="${F(x)}" cy="${F(y)}" r="${F(Math.max(r, 12))}"/><circle class="m-me" cx="${F(x)}" cy="${F(y)}" r="7.500"/>`; }
+    this.g.s.innerHTML = dots; this.g.p.innerHTML = pins; this.g.n.innerHTML = names;
+  }
+}
+/* what each map shows */
+const placePin = (p, i, x = {}) => ({ x: wx(p.ll[1]), y: wy(p.ll[0]), ll: p.ll, n: p.name, c: CATC[p.cat], icon: catIcon(p.cat), place: i, ...x });
+const placePins = (f) => D.places.map((p, i) => (p.ll && f(p) ? placePin(p, i) : null)).filter(Boolean);
+function dayPins(d) {
+  const o = [];
+  d.items.forEach((it) => (it.mv ? [] : it.maps || []).forEach((m) => {
+    const ll = D.pts[m.url]; if (!ll) return;
+    const was = o.find((q) => q.n === m.label); if (was) return;
+    const k = D.places.findIndex((p) => p.name === m.label); o.push({ x: wx(ll[1]), y: wy(ll[0]), ll, n: m.label, c: "var(--l" + d.leg.slice(1) + ")", icon: "pin", no: o.length + 1, url: m.url, t: it.t, photo: m.photo, place: k < 0 ? null : k });
+  }));
+  return o;
+}
+const dayTrips = (d) => d.items.map((it) => it.trip && D.trips[it.trip]).filter(Boolean).map((t) => ({ ...t, o: t.o[0] }));
+const tripPts = (T0) => T0.flatMap((t) => legLines(t.o).flatMap((l) => l.p));
+function mapSpec(kind, a) {
+  if (kind === "trip") { const t = D.trips[a], o = t.o[Math.min(optPick.get(a) || 0, t.o.length - 1)], x = [{ ...t, o }]; return { trips: x, fit: tripPts(x) }; }
+  if (kind === "place") { const p = D.places[+a]; return { pins: [...placePins((q) => q !== p && q.city === p.city).map((q) => ({ ...q, dim: 1 })), placePin(p, +a, { main: 1 })], fit: [[p.ll[0] - 0.0032, p.ll[1] - 0.004], [p.ll[0] + 0.0032, p.ll[1] + 0.004]] }; }
+  if (kind === "day") { const d = byDay.get(a), pins = dayPins(d), trips = dayTrips(d), wide = (P) => Math.max(...P.map((p) => p[1])) - Math.min(...P.map((p) => p[1])) > 1.2;
+    const near = trips.filter((t) => !wide(tripPts([t]))), fit = [...pins.map((p) => p.ll), ...tripPts(near)];  // a long train in or out doesn't shrink the day's own area
+    return { pins, trips, fit: fit.length ? fit : tripPts(trips) }; }
+  const c = CITYF && kind === "all" ? CITYF : "", pins = placePins((p) => (!a || (a === "plan" ? p.plan.length : p.cat === a)) && (!c || p.city === c));
+  const mid = (i) => pins.map((p) => p.ll[i]).sort((x, y) => x - y)[pins.length >> 1], far = (p) => Math.hypot(p.ll[0] - mid(0), (p.ll[1] - mid(1)) * 0.68), typ = c ? pins.map(far).sort((x, y) => x - y)[Math.floor(pins.length * 0.7)] : 0;
+  return { pins, fit: pins.filter((p) => !c || far(p) <= typ * 2.2 + 0.004).map((p) => p.ll) };  // a city opens on its centre, not stretched by one far-off place
+}
+let CITYF = "";
+const dayMap = (d) => dayPins(d).length + dayTrips(d).length > 0;
+function mountMaps(root) {
+  root.querySelectorAll(".mchip.on").forEach((c) => requestAnimationFrame(() => { const p = c.parentElement; if (c.offsetLeft + c.offsetWidth > p.scrollLeft + p.clientWidth - 20 || c.offsetLeft < p.scrollLeft) p.scrollLeft = c.offsetLeft - 20; }));
+  root.querySelectorAll("[data-map]").forEach((box) => {
+    if (box.map) return; const [k, a = ""] = box.dataset.map.split(":"), full = box.hasAttribute("data-full"), card = full && root.querySelector(".mcard");
+    box.map = new TripMap(box, { ...mapSpec(k, a), full, onPick: full ? (p) => { card.innerHTML = p ? pinCard(p) : ""; card.classList.toggle("on", !!p); if (p) hydrate(card); } : null });
+  });
+}
+function pinCard(q) {
+  const p = q.place != null && D.places[q.place], url = p ? p.url : q.url, pic = p ? p.photo : q.photo;
+  return `<div class="mk-r">${photo(pic) ? `<span class="ph"${bg(pic, "sm")}></span>` : ""}<span class="tx"><b>${esc(q.n)}</b><span>${esc(q.t ? [q.t, p ? p.kind : ""].filter(Boolean).join(" · ") : p ? p.kind : "")}</span></span></div>
+    <div class="btnrow"><a class="btn solid" href="${esc(url)}">${ic("nav")}Directions</a>${p ? `<a class="btn" href="#/place/${q.place}" data-dir="push">${ic("info")}About</a>` : ""}</div>`;
+}
+function viewMap(a, b) {
+  const t = byDay.get(todayIso().replace(/-/g, "")), kind = ["trip", "day", "place"].includes(a) ? a : "all";
+  const back = kind === "trip" ? `#/trip/${b}` : kind === "day" ? `#/day/${b}` : kind === "place" ? `#/place/${b}` : "#/attractions";
+  const chip = (h, on, x) => `<a class="mchip${on ? " on" : ""}" href="${h}" data-dir="none"${on ? ' aria-current="true"' : ""}>${x}</a>`;
+  const chips = kind === "all" ? `<div class="mchips">${t && dayMap(t) ? `<a class="mchip" href="#/map/day/${t.id}" data-dir="push">${ic("cal")}Today</a>` : ""}${chip("#/map", !a, "All")}${chip("#/map/plan", a === "plan", "In plan")}${D.placeCats.map((c) => chip("#/map/" + c.key, a === c.key, ic(c.icon) + esc(c.name))).join("")}</div>
+    <div class="mchips">${D.cities.filter((c) => D.places.some((p) => p.city === c.name)).map((c) => `<button type="button" class="mchip${CITYF === c.name ? " on" : ""}" data-act="mcity" data-v="${esc(c.name)}">${esc(c.name)}</button>`).join("")}</div>` : "";
+  const title = kind === "trip" ? `${D.trips[b].f} → ${D.trips[b].t}` : kind === "day" ? byDay.get(b).title : kind === "place" ? D.places[+b].name : "";
+  return `<div class="mapv"><div class="mbox" data-full data-map="${kind === "all" ? "all:" + (a || "") : kind + ":" + b}"></div>
+    <div class="mtop"><div class="topbar">${backBtn(back)}${title ? `<span class="chip-glass"><span class="cap">${esc(title)}</span></span>` : ""}</div>${chips}</div><div class="mcard"></div></div>`;
+}
+const mapLink = (h, label) => `<a class="mx" href="${h}" data-dir="push" aria-label="${label}">${ic("grow")}</a>`;
 
 function optCard(o, n, on) {
   const c = changesOf(o), walk = !o.g.some(isRide);
@@ -295,7 +503,7 @@ function viewTrip(id) {
   const tk = t.tk && n === 0 ? t.tk : null;
   return `<div class="tv jv lg-${d.leg}" data-trip="${id}"><div class="topbar">${backBtn("#/day/" + d.id)}<span class="sp"></span><a class="btn" href="#/day/${d.id}" data-dir="push">${fmt(d.date)}</a></div>
     <header class="jh"><h1>${esc(t.f.split(" ").slice(0, -1).join(" "))} <span class="nb">${esc(t.f.split(" ").pop())}${ic("arrow", "ic jarr")}</span> ${esc(t.t)}</h1></header>
-    <div class="jmap">${tripMap(t, o)}</div>
+    <div class="jmap"><div class="mbox" data-map="trip:${id}"></div>${mapLink("#/map/trip/" + id, "Full screen map")}</div>
     ${t.o.length > 1 ? `<div class="jos" role="group" aria-label="Options">${t.o.map((x, i) => optCard(x, i, i === n)).join("")}</div>` : `<div class="jsum">${lineChips(o)}<b>${dur(o.k)}</b>${o.ev ? `<span>Every ${esc(o.ev)}</span>` : ""}</div>`}
     <ol class="jl">${stopList(o)}</ol>
     ${tk ? `<a class="list jtk" href="#/ticket/${tk}"><span class="row tkrow" style="--inset:68px${brand(stubs.get(tk))}"><span class="qt">${ic("qr")}</span><span class="tx"><b>Ticket</b><span>${esc(t.seat || "")}</span></span>${ic("right", "ic chev")}</span></a>` : ""}
@@ -377,7 +585,7 @@ function tickClocks() {
     if (!el.dataset.tz) $("i", el).textContent = herePlace();
   });
 }
-(function minute() { setTimeout(() => { tickClocks(); minute(); }, 60000 - (Date.now() % 60000) + 30); })();  // right on the minute
+(function minute() { setTimeout(() => { tickClocks(); refreshNow(); remind(); minute(); }, 60000 - (Date.now() % 60000) + 30); })();  // right on the minute
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") tickClocks(); });
 
 function viewHome() {
@@ -421,7 +629,7 @@ function viewHome() {
 }
 
 function nextCard(day, it, onDay) {
-  const m = mins(it.t), now = new Date(), n = now.getHours() * 60 + now.getMinutes();
+  const m = mins(it.t), now = tripNow(), n = now.getHours() * 60 + now.getMinutes();
   const diff = m - n, when = diff <= 0 ? "now" : diff < 60 ? `in ${diff} min` : `in ${Math.floor(diff / 60)} h ${diff % 60} min`;
   const place = it.maps[0], t = it.trip && D.trips[it.trip], o = t && t.o[0];
   const sub = t ? `<span class="jc-l">${lineChips(o)}${dur(o.k)}</span>` : it.mv ? `<span>${dur(it.mv[3])}</span>` : it.s ? `<span>${esc(it.s)}</span>` : "";
@@ -444,7 +652,7 @@ function viewDay(id) {
     <div class="dhero-tx"><span class="when">${WD[dd.getDay()]} ${dd.getDate()} ${MON[dd.getMonth()]} · ${esc(legName(d.leg))}${d.hol ? `<span class="hol">${esc(d.hol)}</span>` : ""}</span>
     <h1>${esc(d.title)}</h1></div></div>`;
   out += `<div class="lg-${d.leg}">`;
-  if (d.rise) out += `<div class="sunrow"><span class="pill">${ic("rise", "ic r")}${esc(d.rise)}</span><span class="pill">${ic("set", "ic s")}${esc(d.set)}</span>${d.place ? `<span class="pill">${ic("pin")}${esc(d.place)}</span>` : ""}${d.note ? `<span class="pill">${ic("info", "ic i")}${esc(d.note)}</span>` : ""}</div>`;
+  if (d.rise) out += `<div class="sunrow"><span class="pill">${ic("rise", "ic r")}${esc(d.rise)}</span><span class="pill">${ic("set", "ic s")}${esc(d.set)}</span>${dayMap(d) ? `<a class="pill mapp" href="#/map/day/${d.id}" data-dir="push">${ic("map")}Map</a>` : ""}${d.place ? `<span class="pill">${ic("pin")}${esc(d.place)}</span>` : ""}${d.note ? `<span class="pill">${ic("info", "ic i")}${esc(d.note)}</span>` : ""}</div>`;
   if (d.date === todayIso()) { const nx = nextItem(d); if (nx) out += nextCard(d, nx, true); }
   if (d.tickets.length) {
     const short = (w) => w.replace(/^[A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2}\s*(·\s*)?/, "");  // the date is this page's date
@@ -678,7 +886,7 @@ function pcard(p) {
 }
 function viewAttractions() {
   const n = (k) => D.places.filter((p) => p.cat === k).length, inPlan = D.places.filter((p) => p.plan.length).length;
-  return `<header class="lt"><div><h1>Attractions</h1><p>${D.places.length} places</p></div></header>
+  return `<header class="lt"><div><h1>Attractions</h1><p>${D.places.length} places</p></div><div class="lt-r"><a class="btn" href="#/map" data-dir="push">${ic("map")}Map</a></div></header>
     <section class="sec" style="margin-top:16px"><div class="atiles">${D.placeCats.map((c) => `<a class="atile" href="#/attractions/${c.key}" data-dir="push"${bg(c.photo, "md")}>
       <span class="ai">${ic(c.icon)}</span><span class="at"><b>${esc(c.name)}</b><span>${n(c.key)} places</span><span>${esc(c.sub)}</span></span></a>`).join("")}</div></section>`;
 }
@@ -734,9 +942,7 @@ function viewPlace(id) {
   }).join("")}</div></section>`;
   if (p.try && p.try.length) out += `<section class="sec"><div class="sec-h"><h2>${eat ? "Popular to try" : "Don't miss"}</h2></div><div class="list">${p.try.map((t) => `<div class="row trow"><i class="dot"></i><span class="tx"><b>${esc(t)}</b></span></div>`).join("")}</div></section>`;
   if (visits.length) out += `<section class="sec"><div class="sec-h"><h2>Best times</h2></div><div class="list">${visits.map(visitRow).join("")}</div></section>`;
-  const q = encodeURIComponent(`${p.name}, ${p.addr}`);
-  out += `<section class="sec"><div class="sec-h"><h2>Map</h2></div><div class="mapbox"><p>${ic("map")}Offline</p>
-    <iframe loading="lazy" title="Map of ${esc(p.name)}" src="https://maps.google.com/maps?q=${q}&z=15&output=embed"></iframe></div></section>`;
+  if (p.ll) out += `<section class="sec"><div class="sec-h"><h2>Map</h2></div><div class="mwrap"><div class="mbox sm" data-map="place:${D.places.indexOf(p)}"></div>${mapLink("#/map/place/" + D.places.indexOf(p), "Full screen map")}</div></section>`;
   const info = [];
   if (p.hours) info.push(`<div class="row" style="--inset:61px"><span class="tile">${ic("clock")}</span><span class="tx"><b>Usual hours</b><span>${esc(hoursText(p.hours))}</span></span></div>`);
   if (p.hol && p.hol.length) info.push(`<div class="row" style="--inset:61px"><span class="tile">${ic("cal")}</span><span class="tx"><b>Christmas hours</b><span>${esc(p.hol.map(([d, v]) => { const dd = dObj(d); return `${WD[dd.getDay()]} ${dd.getDate()} ${dd.toLocaleString("en-GB", { month: "short" })}: ${v ? v.replace(/-/g, "–").replace(/, /g, " & ") : "closed"}`; }).join(" · "))}</span></span></div>`);
@@ -1058,12 +1264,12 @@ function route(hash = location.hash) {
   return { name, a, b };
 }
 const keyNow = () => (location.hash && location.hash !== "#" ? location.hash : "#/");
-function tabOf(r) { return { home: "days", day: "days", trip: "days", tickets: "tickets", ticket: "tickets", who: "tickets", bookings: "tickets", cafes: "cafes", cafe: "cafes", attractions: "cafes", place: "cafes", info: "info", hotel: "info", say: "info", search: "" }[r.name] ?? "days"; }
+function tabOf(r) { return { home: "days", map: "cafes", day: "days", trip: "days", tickets: "tickets", ticket: "tickets", who: "tickets", bookings: "tickets", cafes: "cafes", cafe: "cafes", attractions: "cafes", place: "cafes", info: "info", hotel: "info", say: "info", search: "" }[r.name] ?? "days"; }
 function viewFor(r) {
   return r.name === "day" ? viewDay(r.a) : r.name === "trip" ? viewTrip(r.a) : r.name === "ticket" ? viewTicket(r.a) : r.name === "who" ? viewWho() : r.name === "tickets" ? viewTickets()
     : r.name === "bookings" ? viewTickets() : r.name === "cafes" ? viewAttractions() : r.name === "attractions" ? (r.a ? viewPlaces(r.a) : viewAttractions()) : r.name === "place" ? viewPlace(r.a) : r.name === "info" ? viewInfo(r.a)
     : r.name === "cafe" ? viewCafe(r.a, r.b) : r.name === "hotel" ? viewHotel(r.a)
-    : r.name === "say" ? viewSay(r.a, r.b) : r.name === "search" ? viewSearch() : viewHome();
+    : r.name === "map" ? viewMap(r.a, r.b) : r.name === "say" ? viewSay(r.a, r.b) : r.name === "search" ? viewSearch() : viewHome();
 }
 function invalidate() { screens.forEach((s) => s.el.remove()); screens.clear(); cur = null; setTimeout(prebuild, 700); }
 // build each tab's screen ahead of time, between frames, so the first switch to it is as quick as every later one
@@ -1124,9 +1330,9 @@ function render() {
     window.scrollTo(0, !fresh && (dir === "pop" || dir === "tab") ? s.scroll : 0);
     if (!fresh) refreshNow();
     $$("#tabs a").forEach((a) => a.classList.toggle("on", a.dataset.tab === tabOf(r)));
-    $("#tabs").hidden = r.name === "say" || r.name === "search";
+    $("#tabs").hidden = r.name === "say" || r.name === "search" || r.name === "map";
     if (r.name !== "say" && window.speechSynthesis && speechSynthesis.speaking) speechSynthesis.cancel();  // leaving a phrase stops it
-    $("#sbtn").hidden = r.name === "say" || r.name === "search";
+    $("#sbtn").hidden = r.name === "say" || r.name === "search" || r.name === "map";
     if (focusItem && r.name === "day" && focusItem.split("|")[0] === r.a) {  // came from search: show that exact step
       const li = s.el.querySelectorAll(".sched li")[+focusItem.split("|")[1]];
       focusItem = null;
@@ -1162,6 +1368,7 @@ function after(r, el) {
     markSchedule(el, byDay.get(r.a));
   }
   if (r.name === "search") wireSearch(el);
+  mountMaps(el);
   const codes = el.querySelector(".codes"), dots = [...el.querySelectorAll(".dots i")];
   if (codes && dots.length) codes.addEventListener("scroll", () => {
     const step = codes.firstElementChild.offsetWidth + 12;
@@ -1169,13 +1376,15 @@ function after(r, el) {
     dots.forEach((d, k) => d.classList.toggle("on", k === i));
   }, { passive: true });
 }
-function markSchedule(el, d) {
-  if (!d || d.date !== todayIso()) return;
-  const now = new Date(), n = now.getHours() * 60 + now.getMinutes(); let marked = false;
-  el.querySelectorAll(".sched li").forEach((li) => {
-    li.classList.remove("is-next", "is-done");
-    const m = mins(li.dataset.t); if (m == null) return;
-    if (m + 20 < n) li.classList.add("is-done"); else if (!marked) { li.classList.add("is-next"); marked = true; }
+const PART = { morning: 480, midday: 720, afternoon: 840, evening: 1080, night: 1260, late: 1320 };  // steps timed only by the part of the day
+function markSchedule(el, d) {  // a step greys out once the one after it has started (the last one, two hours after it began)
+  if (!d) return;
+  const now = tripNow(), day = dObj(d.date), n = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()) - day) / 864e5) * 1440 + now.getHours() * 60 + now.getMinutes();
+  const li = [...el.querySelectorAll(".sched > li")]; let last = 0, late = 0, marked = n < 0 || n >= 2880;
+  const at = li.map((x) => { let m = mins(x.dataset.t) ?? PART[x.dataset.t.toLowerCase()]; if (m == null) return null; if (m + late < last - 600) late = 1440; return (last = m + late); });
+  li.forEach((x, i) => {
+    const next = at.slice(i + 1).find((m) => m != null && m > (at[i] ?? -1)), done = n >= (next ?? (at[i] ?? last) + 120), now1 = !done && !marked && at[i] != null && n >= 0 && d.date === todayIso();
+    x.classList.toggle("is-done", done); x.classList.toggle("is-next", now1); if (now1) marked = true;
   });
 }
 
@@ -1185,6 +1394,7 @@ document.addEventListener("click", (e) => {
   const sr = e.target.closest(".srow");
   if (sr) { const inp = cur && cur.el.querySelector("#q"); if (inp) rememberQ(inp.value); if (sr.dataset.focus) focusItem = sr.dataset.focus; }
   const a = e.target.closest("a[href^='#']");
+  if (a && a.closest("#rem")) closeRem();
   const tab = a && a.closest("#tabs") ? a : null;
   if (tab) { e.preventDefault(); tabGo(tab); return; }
   // Back returns to the screen you drilled in from (even after paging through days), else to the section's top
@@ -1202,15 +1412,21 @@ document.addEventListener("click", (e) => {
   if (b.dataset.act === "jump") { const t = cur && cur.el.querySelector("#" + b.dataset.id); if (t) window.scrollTo({ top: t.getBoundingClientRect().top + window.scrollY - 12, behavior: "smooth" }); }
   if (b.dataset.act === "more") toggleFold(b);
   if (b.dataset.act === "leg") {  // opens the stops and lights that part of the map
-    const on = toggleFold(b), svg = b.closest(".jv").querySelector(".jsvg");
-    svg.classList.toggle("pick", on); svg.querySelectorAll("[data-leg]").forEach((x) => x.classList.toggle("sel", on && x.dataset.leg === b.dataset.leg));
+    const on = toggleFold(b), box = b.closest(".jv").querySelector(".mbox"), svg = box.querySelector(".jsvg");
+    svg.classList.toggle("pick", on); if (box.map) box.map.leg(on ? +b.dataset.leg : null); svg.querySelectorAll("[data-leg]").forEach((x) => x.classList.toggle("sel", on && x.dataset.leg === b.dataset.leg));
   }
   if (b.dataset.act === "opt") {
     const v = b.closest(".jv"), id = v.dataset.trip, x = v.querySelector(".jos").scrollLeft, box = v.parentElement;
-    optPick.set(id, +b.dataset.n); box.innerHTML = viewTrip(id); const js = box.querySelector(".jos"); js.scrollLeft = x;
+    optPick.set(id, +b.dataset.n); screens.delete("#/map/trip/" + id); box.innerHTML = viewTrip(id); mountMaps(box); const js = box.querySelector(".jos"); js.scrollLeft = x;
     const on = js.querySelector(".on"); on.focus({ preventScroll: true });
     if (on.offsetLeft + on.offsetWidth > js.scrollLeft + js.clientWidth || on.offsetLeft < js.scrollLeft) js.scrollTo({ left: on.offsetLeft - 16, behavior: "smooth" });
   }
+  if (b.dataset.act === "mcity") {
+    CITYF = CITYF === b.dataset.v ? "" : b.dataset.v;
+    [...screens].forEach(([k, v]) => { if (v !== cur && /^#\/map(\/(plan|\w+))?$/.test(k)) { v.el.remove(); screens.delete(k); } });
+    const x = b.parentElement.scrollLeft; cur.el.innerHTML = viewFor(route()); mountMaps(cur.el); cur.el.querySelectorAll(".mchips")[1].scrollLeft = x;
+  }
+  if (b.dataset.act === "remx") closeRem();
   if (b.dataset.act === "import") pickPack();
   if (b.dataset.act === "appupdate") applyUpdate(b);
   if (b.dataset.act === "speak") speak(b);
@@ -1312,14 +1528,13 @@ document.addEventListener("touchcancel", () => release(true), { passive: true })
 function refreshNow() {
   if (!D || !cur) return;
   const r = route(), t = todayIso(), today = byDay.get(t.replace(/-/g, ""));
+  if (r.name === "day") markSchedule(cur.el, byDay.get(r.a));
   if (!today || (r.name !== "home" && !(r.name === "day" && r.a === today.id))) return;
   const el = cur.el, card = el.querySelector(".next"), nx = nextItem(today);
   if (card && nx) card.outerHTML = nextCard(today, nx, r.name === "day");
   else if (card && !nx) card.remove();
   else if (!card && nx) { screens.delete(keyNow()); el.remove(); cur = null; return render(); }  // first item came into range
-  if (r.name === "day") markSchedule(el, today);
 }
-setInterval(refreshNow, 60000);
 setInterval(() => {  // advance the pre-trip slideshow on the visible home screen only
   if (reduce || document.hidden || !cur) return;
   const show = cur.el.querySelector(".hero.slideshow"); if (!show) return;
@@ -1543,6 +1758,36 @@ function sprite() {
 function lock(title, msg) {
   app.innerHTML = `<div class="lock"><span class="boot-mark" style="animation:none"></span><h1>${esc(title)}</h1><p>${esc(msg)}</p></div>`;
 }
+/* ---------- reminders ----------
+   Worked out on this phone from its own ticket pack: when to leave, and just before each ticketed stop.
+   Shown while the app is open, or as soon as it's opened if the moment still matters. */
+const TRIP_UTC = 3600e3;  // the whole trip is on winter time, UTC+1
+function alerts() {
+  const out = new Map(), add = (date, m, a, until) => { const [y, mo, d] = date.split("-").map(Number), base = Date.UTC(y, mo - 1, d) - TRIP_UTC, at = base + m * 6e4; if (!out.has(at + a.title)) out.set(at + a.title, { at, end: base + until * 6e4, ...a }); };
+  D.days.forEach((d) => d.items.forEach((it, i) => {
+    const t = it.trip && D.trips[it.trip], tk = it.tk || (t && t.tk), m = mins(it.t);
+    if (!tk || m == null || it.t.startsWith("~")) return;
+    const url = "#/ticket/" + tk, name = it.h.replace(/ (entrance|summit)$/, ""), go1 = (j) => { while (j >= 0 && !d.items[j].go) j--; while (j > 0 && d.items[j - 1].go) j--; return d.items[j]; }, k = go1(i - 1), g = k ? mins(k.t) : null;  // the start of the way there
+    if (g != null && m - g <= 300) add(d.date, g - 10, { title: `Leave in 10 min: ${k.h}`, body: `${it.h} · ${it.t}`, url: k.trip ? "#/trip/" + k.trip : "#/day/" + d.id }, g + 15);
+    add(d.date, m - 15, { title: it.go ? `${it.h} leaves in 15 min` : `${name} in 15 min`, body: it.s || (it.go ? "Ticket" : "Entry with ticket"), url }, m + 10);
+  }));
+  return [...out.values()].sort((a, b) => a.at - b.at);
+}
+const seenRem = () => { try { return +localStorage.getItem("rem") || 0; } catch (_) { return 0; } };  // the last one dismissed; anything before it is past
+function remind() {
+  if (!D || !T || document.visibilityState === "hidden") return;
+  const now = Date.now(), gone = seenRem(), a = alerts().filter((x) => x.at <= now && x.end > now && x.at > gone).pop(), old = $("#rem");
+  if (!a) { if (old) old.remove(); return; }
+  if (old && +old.dataset.at === a.at) return;
+  if (old) old.remove();
+  const b = document.createElement("div"); b.id = "rem"; b.dataset.at = a.at; b.setAttribute("role", "status");
+  b.innerHTML = `<a href="${a.url}" data-dir="push"><span class="tile">${ic("bell")}</span><span class="tx"><b>${esc(a.title.replace("in 10 min", `at ${tripClock(a.at + 6e5)}`).replace("in 15 min", `at ${tripClock(a.at + 9e5)}`))}</b><span>${esc(a.body)}</span></span></a><button type="button" data-act="remx" aria-label="Dismiss">${ic("close")}</button>`;
+  document.body.append(b); if (navigator.vibrate) navigator.vibrate([120, 80, 120]);
+}
+const tripClock = (ms) => { const d = new Date(ms + TRIP_UTC); return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`; };
+function closeRem() { const b = $("#rem"); if (!b) return; try { localStorage.setItem("rem", b.dataset.at); } catch (_) {} b.remove(); }
+document.addEventListener("visibilitychange", remind);
+
 async function boot() {
   sprite();
   const fromLink = new URL(location.href).searchParams.get("k");
@@ -1570,6 +1815,7 @@ async function boot() {
   render();
   setTimeout(preloadPhotos, 900);
   setTimeout(prebuild, 500);
+  setTimeout(remind, 1200);
   checkVersion();
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkVersion(); });
   addEventListener("online", checkVersion);

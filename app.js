@@ -1473,27 +1473,31 @@ async function clearTickets() {
 }
 
 /* ---------- ticket pack import ---------- */
+let packInput = null;  // stays in the page while the picker is open: iPhones discard a loose one, and the chosen file is then never reported
 function pickPack() {
-  const inp = document.createElement("input");
-  inp.type = "file";
-  inp.onchange = async () => {
-    const f = inp.files && inp.files[0];
-    if (!f) return;
-    try {
-      const buf = await f.arrayBuffer();
-      const pack = await unseal(buf);
-      if (!pack || !Array.isArray(pack.tickets)) throw new Error("not a pack");
-      await kv("put", "pack", buf);
-      try { await navigator.storage?.persist?.(); } catch (_) {}
-      await setTickets(pack);
-      toast(`${pack.tickets.length} tickets saved on this phone`);
-      invalidate(); render();
-      if (who === null && people().length) { whoBack = keyNow(); navDir = "push"; go("#/who"); }
-    } catch (err) {
-      toast("That file isn't this trip's ticket pack");
-    }
-  };
+  if (packInput) packInput.remove();
+  const inp = packInput = document.createElement("input");
+  inp.type = "file"; inp.tabIndex = -1; inp.setAttribute("aria-hidden", "true");
+  inp.style.cssText = "position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none";
+  inp.addEventListener("change", () => { const f = inp.files && inp.files[0]; if (f) importPack(f).finally(() => { inp.remove(); if (packInput === inp) packInput = null; }); });
+  document.body.append(inp);
   inp.click();
+}
+async function importPack(f) {
+  toast("Adding tickets\u2026");
+  let buf, pack;
+  try { buf = await f.arrayBuffer(); } catch (_) { return toast("That file couldn't be opened"); }
+  try { pack = await unseal(buf); if (!pack || !Array.isArray(pack.tickets)) throw new Error("not a pack"); }
+  catch (_) { return toast("That file isn't this trip's ticket pack"); }
+  let saved = true;
+  try { await kv("put", "pack", buf); } catch (_) { saved = false; }
+  try { await navigator.storage?.persist?.(); } catch (_) {}
+  try {
+    await setTickets(pack);
+    invalidate(); render();
+  } catch (_) { return toast("The tickets couldn't be opened"); }
+  toast(saved ? `${pack.tickets.length} tickets saved on this phone` : "Tickets open now, but this phone has no room to keep them");
+  if (who === null && people().length) { whoBack = keyNow(); navDir = "push"; go("#/who"); }
 }
 const blobUrl = async (dataUri) => URL.createObjectURL(await (await fetch(dataUri)).blob());
 let ticketUrls = [];

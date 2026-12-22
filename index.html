@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Companion">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="color-scheme" content="dark light">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow">
+<meta name="app-version" content="cd92f09e45">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-180.png">
+<link rel="stylesheet" href="app.css">
+<title>Companion</title>
+</head>
+<body>
+<div id="app" aria-live="polite"><div class="boot"><div class="boot-mark"></div></div></div>
+<nav class="tabs" id="tabs" aria-label="Sections" hidden>
+  <a href="#/" data-tab="days"><svg class="ic" aria-hidden="true"><use href="#i-cal"/></svg><span>Days</span></a>
+  <a href="#/tickets" data-tab="tickets"><svg class="ic" aria-hidden="true"><use href="#i-ticket"/></svg><span>Tickets</span></a>
+  <a href="#/attractions" data-tab="cafes"><svg class="ic" aria-hidden="true"><use href="#i-compass"/></svg><span>Attractions</span></a>
+  <a href="#/info/hotels" data-tab="info"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg><span>Info</span></a>
+  <i class="bubble" aria-hidden="true"></i>
+</nav>
+<a class="sbtn" id="sbtn" href="#/search" aria-label="Search" hidden><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg></a>
+<div class="toast" id="toast" role="status"></div>
+<script src="app.js"></script>
+</body>
+</html>
